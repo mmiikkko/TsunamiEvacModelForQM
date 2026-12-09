@@ -18,6 +18,16 @@ The intended time view must keep two processes distinct: evacuation progress fro
 - The road graph builder carries OSM bridge name/type, layer, lane, sidewalk, construction, foot, and access tags into the derived edge data; the app surfaces the tags in Road coverage. Daet Bridge 1 on F. Pimentel Avenue is represented in the OSM source as four lanes with foot/sidewalk tags, consistent with the user's report of the fourth-lane opening, but these tags do not independently verify current conditions. Do not treat lane count as pedestrian capacity.
 - The current tsunami file contains six static inundation-depth classes. It does not provide wave-arrival times, time slices, bathymetry, or a numerical elevation surface for modeling land flow.
 
+## Client review follow-up (December 2026)
+
+- **Guided scenario setup and layout:** scenario inputs live together in the fixed Map controls dock with four sequential stages and Back/Next buttons: map pins, people and origins, allocation and limits, then review and start. The left sidebar holds a selectable Explore details menu; the right-side panel is reserved for geographic simulation results.
+- **Road appearance:** the map legend differentiates major OSM road types from local streets (primary/trunk, secondary, tertiary, residential, service, footway, and track). These are map classifications, not government ownership categories.
+- **Route spreading:** the geographic planner can compare up to three OSM paths for each origin/pin pair and softly favor paths with fewer previously assigned scenario people. The adjustable weight is a planning preference; it does not represent a queue or physical carrying limit. The Results view reports peak scenario people assigned through a mapped segment of each OSM way, and route line thickness reflects assigned people.
+- **Wider population scope:** the only sourced population aggregate presently connected to the app is Gubat (6,502, subject to confirmation of the workbook definitions/reference period). Daet, Basud, and other barangay totals must come from approved aggregate data before the app can present those as population-based scenarios. User-entered values remain assumptions.
+- **Road jurisdiction:** national/provincial/municipal labels require an authoritative road inventory or local confirmation. Do not infer jurisdiction from OSM `highway` tags, road names, or apparent size.
+- **Road carrying capacity:** mapped routes currently estimate free-flow travel time; pin limits constrain total assigned headcount. The app does not calculate road throughput in people/minute or queues. The current OSM network has no `width` tags for its 14,000+ segments, so a hard road limit requires reviewed usable pedestrian widths, bottlenecks, crossings, and locally agreed flow/service assumptions. Do not interpret the route-spreading screen as road capacity.
+- **Remaining evidence dependency:** a time-varying tsunami animation still requires sourced, time-dependent inundation or arrival-time data. The existing depth polygons are static and should not be animated as if they represented a real wave front.
+
 ## Roadmap
 
 ### 1. Lock the study scope and questions — in progress
