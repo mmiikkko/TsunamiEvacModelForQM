@@ -2161,10 +2161,10 @@ with map_col:
                     customdata=[[pending_origin_node_id]],
                     hovertemplate="User-selected candidate origin node<br>%{customdata[0]}<br>Not a mapped neighborhood boundary<extra></extra>",
                 ))
+            active_zone_summary = zone_summary.loc[zone_summary["people"] > 0].copy()
             if show_synthetic_zones and not active_zone_summary.empty:
                 if map_extent == "Daet–Basud" and show_boundaries:
                     add_boundary_layer(fig, map_data["gubat_boundary"], "#111827", "Gubat boundary")
-                active_zone_summary = zone_summary.loc[zone_summary["people"] > 0].copy()
                 max_zone_people = max(int(active_zone_summary["people"].max()), 1)
                 fig.add_trace(go.Scattermapbox(
                     lon=[coordinate for pair in zip(active_zone_summary["lon"], active_zone_summary["road_lon"]) for coordinate in (pair[0], pair[1], None)],

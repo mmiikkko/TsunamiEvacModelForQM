@@ -1,0 +1,60 @@
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+      [15] F. Makinoshima, Y. Oishi, and F. Imamura, “Urban structure               
+         reinforcesattitudestowardstsunamievacuation,”Sci.Rep.,vol.                 
+         13,Art.no.7992,2023,doi:10.1038/s41598-023-33562-9.                        
+      [16] R.G.Sargent,“Verificationandvalidationofsimulationmodels:                
+         An advanced tutorial,” in Proc. 2020 Winter Simulation Conf.,              
+         2020,pp.16–29,doi:10.1109/WSC48552.2020.9384052.                           
+      [17] National Oceanic and Atmospheric Administration, “Tsunami                
+         propagation,”NOAAJetStream.[Online].Available:https://www.                 
+         noaa.gov/jetstream/tsunamis/tsunami-propagation.                           
+      [18] QGIS Project, “Georeferencer,” QGIS User Guide, version                  
+         3.44.[Online].Available:https://docs.qgis.org/3.44/en/docs/user_           
+         manual/managing_data_source/georeferencer.html.                            
+      [19] General Bathymetric Chart of the Oceans (GEBCO), “Grid-                  
+         ded bathymetry data: GEBCO 2026 Grid.” [Online]. Avail-                    
+         able:https://www.gebco.net/data-products-gridded-bathymetry-               
+         data/gebco2026-grid.                                                       
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    

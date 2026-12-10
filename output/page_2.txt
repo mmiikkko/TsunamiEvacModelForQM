@@ -1,0 +1,81 @@
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+      trianflowpaths,estimatesofevacueenumbersatassemblyareas, documented,Gubat-focusedworkflowthatcanintegrateverified
+      andpathsthatearthquake-inducedgroundfailurecouldblock localspatialdatawithexplicitpedestrianandvehiclescenarios,
+      [10]. Together,thesestudiesshowwhyahazardmapaloneis testrouteanddestinationalternatives,andreportuncertaintyand
+      insufficient: spatialexposuremustbeconsideredalongsideroute datalimitations. Thepresentworkisnarrowerandatanearlier
+      accessibility,availabletime,andsafedestinations. stage than the Ecuador study: it will first establish a verified
+        Modechoiceandmobility. Movementassumptionsaffectthe Gubatnetworkandinputs,anditwillnottransferthatstudy’s
+      timerequiredtoreachsafety. Woodetal.usedgeospatialpedes- parametervaluesorresultstothePhilippines.
+      triantravel-timemodelinginHawai'itoidentifycommunities The aim is to develop a simulation-based decision-support
+      wherewalkingmaybeafeasiblealternativetovehicleusefor modelforassessingandimprovingtsunamievacuationroutes
+      distant-tsunamiscenarios,withresultsevaluatedacrossmultiple in Barangay Gubat. The planned model will integrate a doc-
+      walking-speedassumptions[11]. Thisliteraturesupportstesting umented tsunami hazard layer, a screening-level estimate of
+      walking and vehicle-assisted cases separately and examining offshoretsunamiarrivaltime,averifiedtransportationnetwork,
+      mobility-related differences. It does not provide transferable appropriatelyaggregatedpopulationorigins,andconfirmedevac-
+      vehicle-ownership,tricycle-capacity,orroad-capacityvaluesfor uationdestinationsandcapacities. Itwillcomparefeasibleroute,
+      BarangayGubat;thoseinputsrequirelocalevidenceorclearly destination,andtransport-modescenarios,andassessclearance
+      labeledsensitivityassumptions.       time,congestion,unreachablegroups,andshelter-capacityex-
+        Simulation-basedrouteevaluation. Simulationstudiesextend ceedanceinrelationtostatedhazard-arrivalscenarios. Where
+      staticrouteanalysisbytestinghowevacuationoutcomeschange suitableprivacy-preservingdataareavailable,itwillalsoexam-
+      under different route-use, population, and transport-mode as- ine differences in evacuation needs for children, older adults,
+      sumptions. Masetal.combinedtsunamiinundationsimulation, and people with disabilities (PWDs). Route alternatives will
+      GISroadandshelterdata,andpedestriananddriverbehavior beevaluatedagainstexplicitperformancecriteriaandcapacity
+      inanagent-basedmodelofthe2011GreatEastJapantsunami constraints,withassumptionsreviewedbylocalstakeholders.
+      evacuationinArahama[12]. WangandJiausedanagent-based                          
+                                           D.CurrentStatusandScope                  
+      modelandrisk-assessmentframeworktoexaminerouteeffec-                          
+                                           Theworkisbeingdevelopediteratively. ThecurrentGISwork
+      tivenessinSeaside,Oregon,varyingtheshareofevacueesusing                       
+                                           georeferences a population-map image, traces a provisional
+      markedroutes,evacuationmode,populationsize,andpopulation                      
+                                           study-areaboundary,andclipsasuppliedinundationlayer. The
+      distribution[13]. Theirworksupportsassessingroutesthrough                     
+                                           currentwebprototypeusessynthetic,schematicinputsandde-
+      scenariocomparisonsratherthanassumingthatamappedroute                         
+                                           terministicshortest-pathassignmentwithasimplifiedcapacity-
+      iseffectiveforeverydemandpattern. Sadeghietal.developeda                      
+                                           delayestimate. Thesearepreliminarycomponents,notvalidated
+      GIS-integrated,terrain-awarediscrete-eventsimulation(DES)                     
+                                           findingsorthefinalsimulation.            
+      decision-support framework for Bahía de Caráquez, Ecuador,                    
+                                             Thesuppliedinundationlayerrepresentsstatichazardextent
+      usingperformancemeasuressuchasaveragetime, maximum                            
+                                           and depth and contains no arrival-time or flow-velocity field.
+      evacuation time, and the proportion reaching safety within a                  
+                                           The planned model will therefore distinguish this maximum-
+      statedtimethreshold[14]. Thisisadirectprecedentforcom-                        
+                                           inundationscreeninglayerfromaseparate,simplifiedestimate
+      biningspatialanalysiswithDESinatsunami-planningcontext.                       
+                                           ofoffshorewave-arrivaltimebasedonwaterdepth. Thatesti-
+      Makinoshimaetal.additionallyshowed,withagent-basedsimu-                       
+                                           matewillnotsimulateearthquake-drivenwavegeneration,wave
+      lations,thaturbanlayoutcanshapehowwillingnesstoevacuate                       
+                                           height,coastalrun-up,currents,ortime-varyinginlandflooding.
+      spreadsamongresidents[15],whichisareminderthatbehav-                          
+                                           Ten-andfifteen-minutecoastal-arrivalcaseswillbetreatedas
+      ioralfactorsarenotcapturedbyrouteandcapacitymodelsalone.                      
+                                           hypotheticalsensitivityscenarios, notasofficialestimatesfor
+        Simulationmethodology. Establishedsimulationpracticecalls                   
+                                           Gubat. Theremainderofthispaperdescribesthemethodology
+      fordefiningasystemboundary, abstractingessentialfeatures,                     
+                                           (SectionII),includingthestudydesign,GIShazardscreening,
+      selecting a model type suited to the study goal, documenting                  
+                                           thecurrentnetworkprototype, theplannedDESandrouteas-
+      assumptions, andplanningverificationandvalidation[14,16,                      
+                                           sessment,mobilityandvehiclescenarios,andtheverification,
+      17]. Theseprinciplesguidethestageddesignofthisproject.                        
+                                           validation,anddata-limitationrequirements.
+      C.ResearchGapandObjectives                                                    
+      Thecitedstudiesestablishusefulmethodsforgraph-basedroute II.METHODOLOGY       
+      analysis,hazard-arrivalcomparison,simulation-basedrouteas- A.StudyDesign      
+      sessment,andmobilityormodesensitivity. However,eachrelies Thestudyfollowsaniterativemodelingprocess: definethede-
+      onsite-specifichazard,road,population,andshelterdata,and cisionproblemandsystemboundary,identifyessentialentities
+      noneaddressesBarangayGubat. TheGubatprojecthasnotyet and state variables, collect and document inputs, implement
+      assembledandvalidatedanequivalentlocaldataset: itstraced themodel,verifyitslogic,validateitagainstsuitablelocalevi-
+      boundary is provisional, its inundation layer is static, and the dence,andcomparescenarios. Thesystemboundaryincludes
+      currentnetworkprototypeusessynthetic,schematicinputs. This movementofpeoplefrompopulationoriginsthroughanaccessi-
+      projectthereforedoesnotclaimthatGIS-basedtsunamievacua- bletransportationnetworktocandidateevacuationdestinations,
+      tionmodelingorGIS-integratedDESisnew.Itscontributionisa plusascreening-levelestimateoftsunamitraveltimethrough

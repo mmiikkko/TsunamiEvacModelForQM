@@ -1,0 +1,106 @@
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+      offshorewater. Thehazardcomponentusestheshallow-water localbathymetryisunavailable;itssource,version,resolution,
+      wave-speedapproximationanddoesnotmodelthefullhydrody- verticalreference,andknownlimitationswillberecorded[19].
+      namicsoftsunamigeneration,propagation,orinundation. The Foreachwetgridcellkwithwaterdepthh >0,theapproximate
+                                                                  k √               
+      currentGISandwebprototypearestillseparate;theirsynthetic long-wave speed will be calculated as c = gh , where g=
+                                                                  k    k            
+      and provisional inputs are used to develop the workflow, not 9.81 m/s2 [17]. Approximate arrival time at each cell will be
+      to make quantitative claims about Gubat. The intended final estimated by finding the least cumulative travel time from a
+      model will integrate verified local data, bathymetry, and GIS statedhypotheticaloffshoresourceacrossneighboringwetcells:
+      hazard-screeningresultswheresuitable[14,16,17].                               
+                                                                ∆s                  
+        Forthecompletedmodel,evacuationgroupsaretheentities; T j = min ∑ kl , (1)   
+      theirattributesincludeorigin,groupsize,departuretime,trans- P:S→j (k,l)∈P (c k +c l )/2
+      portmode,andrelevantmovementorassistancerequirements.                         
+                                           where P is a path of adjacent wet cells from source cell S to
+      Ifapprovedaggregatedataareavailable,children,olderadults,                     
+                                           targetcell j,and∆s isthedistancebetweenadjacentcellcen-
+                                                      kl                            
+      andpeoplewithdifferentmobilityneedswillberepresentedas                        
+                                           ters. Thisdepth-dependentapproximationcanprovideacoarse
+      populationcohortsratherthanidentifiableindividuals. PWDs                      
+                                           offshorearrival-timesurfaceandananimationoftheestimated
+      willnotbetreatedasasingleuniformgroup;differentmovement                       
+                                           wavefrontapproachingthecoast. Itisnotahydrodynamicsim-
+      orassistanceassumptionswillbeusedonlywhensupportedby                          
+                                           ulationandwillnotbeusedtodepictchangingflooddepthor
+      appropriatedataandconsultation. Thestatevariableswillin-                      
+                                           waveflowacrossland. Thesuppliedinundationpolygonswill
+      cludethesimulationclock,grouplocationandevacuationstatus,                     
+                                           remainaseparate, staticmaximum-extent/depthoverlay. The
+      linkqueuesoroccupancy,anddestinationoccupancy. Network                        
+                                           source location and time origin will be identified as scenario
+      links and shelters will be represented as capacity-constrained                
+                                           assumptions;theresultingtimeswillbedescribedasillustrative
+      resources. Thisabstractionfocusesonrouteaccessibility,con-                    
+                                           estimates,notPHIVOLCSforecasts[17].      
+      gestion, and destination capacity while excluding individual                  
+      behavioralinteractionsunlessreliabledataandtheprojectscope C.CurrentNetworkPrototype
+      supporttheirinclusion[14].           Thecurrentwebprototyperepresentsthetransportationsystem
+                                           as a directed graph G=(V,E), where V is the set of origin,
+      B.GISHazardScreening                                                          
+                                           junction,anddestinationnodesandE isthesetofdirectedpath
+      ThesuppliedpopulationmapwasloadedintoQGISandgeorefer-                         
+                                           segments. Eachsegmenthasalengthandanassumedcapacity
+      encedtoWGS84(EPSG:4326)usingfourgroundcontrolpoints                           
+                                           inpeopleperminute. Theexampledatasetcontainstwoorigin
+      matchedtocoordinate-gridlocationsontheimage. Afirst-order                     
+                                           groupstotaling450syntheticpeople,12directedroadsegments,
+      polynomialtransformationwasused,andtherecordedcontrol-                        
+                                           andtwoexampledestinationswithassumedcapacitiesof300
+      pointresidualswerereviewedasaregistrationcheck[18]. The                       
+                                           and 250 people. Node coordinates are schematic and are not
+      imageisamapraster;itspopulationsymbolswerenotconverted                        
+                                           geographiccoordinatesforGubat.           
+      intoapointdataset. Fortheplannedintegratedmodel,georefer-                     
+                                             For each origin, the model assigns the group to the nearest
+      encedbuildingsorotherapproved,privacy-preservingaggregate                     
+                                           reachable destination by shortest free-flow path. The current
+      populationoriginsarerequired;therastersymbolsalonecannot                      
+                                           implementationusesafixedreferencewalkingspeedof1.15m/s
+      providemachine-readablehouseholdcounts.                                       
+                                           toweightpathsegments;origin-specificwalkingspeedassump-
+        Astudy-areapolygonwasmanuallydigitizedbytracingthe                          
+                                           tions are then used to calculate reported free-flow travel time.
+      visibleboundaryonthegeoreferencedimage. Sincethisbound-                       
+                                           Thepathassignmentisthereforeashortest-pathallocation,nota
+      ary was traced from an image rather than obtained from an                     
+                                           network-wideoptimizationorload-balancingprocedure.
+      authoritativeadministrativedataset,itistreatedasprovisional.                  
+                                             Foranorigingroupi,theestimatedwalkingtimeis
+      ThepolygongeometrywasrepairedwithQGISFixGeometries,                           
+                                                              L                     
+      and the repaired polygon was used as the overlay mask in a t = ∑ e ,   (2)    
+                                                         i                          
+      vectorClipoperationonthesuppliedtsunami-inundationpoly- e∈pi 60v i            
+      gons. TheresultinglayerwasinspectedinQGISalongsidethe                         
+                                           where p is its assigned path, L is the length of segment e
+                                                i             e                     
+      population-mapimage. Thisoverlayisavisualscreeningstep;it                     
+                                           in meters, and v is the assumed walking speed in meters per
+                                                     i                              
+      doesnotcalculatethenumberofresidentsexposed. Beforeinte-                      
+                                           second. The model also computes an approximate capacity-
+      gration,thestudyboundary,hazardsourceandscenario,pedes-                       
+                                           servicepenaltybysummingthegroup’spopulationdividedby
+      trianroads,populationorigins,andcandidatedestinationsmust                     
+                                           thecapacityofeachsegmentonitsassignedpath. Theestimated
+      be replaced or confirmed using authoritative or field-verified                
+                                           group completion time is the walking time plus this penalty,
+      data. Hazard-affectedlinksordestinationswillonlybeexcluded                    
+                                           cappedattwicethewalkingtime,andtheuser-selecteddeparture
+      in scenarios according to a documented interpretation of the                  
+                                           delay:                                   
+      selectedhazardlayer.                                 (cid:32) (cid:33)        
+                                                              P                     
+        Foranexploratorytsunami-arrivalscreen,thestudywillobtain tˆ =t +min ∑ i ,2t +d, (3)
+                                                     i i         i                  
+                                                              C                     
+      anddocumentabathymetricgridcoveringtheselectedoffshore e∈pi e                 
+      source area and the coast near Gubat. A publicly available where P is the group population, C is the assumed segment
+                                                i               e                   
+      globalgridsuchasGEBCOmaybeusedifhigher-resolution capacityinpeopleperminute,andd isthedeparturedelayin

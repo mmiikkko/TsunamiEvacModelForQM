@@ -1,0 +1,60 @@
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+        Simulation-Based        Tsunami      Evacuation     Modeling      in        
+                                                                                    
+               Barangay      Gubat,   Daet,   Camarines      Norte:                 
+                                                                                    
+          Evacuation      Route    Assessment      and   Optimization               
+                                                                                    
+                                                                                    
+          1stSchenlyDianneP.Jamito 2ndJayceeAziedR.Delen   3rdRhaizaJemD.Abordo     
+       BachelorofScienceinInformationTechnology BachelorofScienceinInformationTechnology BachelorofScienceinInformationTechnology
+           UniversityofCamarinesNorte UniversityofCamarinesNorte UniversityofCamarinesNorte
+             Daet,CamarinesNorte     Daet,CamarinesNorte      Daet,CamarinesNorte   
+            schenlydianne@gmail.com jayceeydellen@gmail.com rhaizaabordo.08@gmail.com
+                                                                                    
+      Abstract—CoastalbarangaysinthePhilippinescanhaveonlymin- theNegros–Sulumegathrust,likewisereportsthatcoastlinesfac-
+      utestoevacuateafteranearbytsunami-generatingearthquake,yet ing the rupture can be reached in about two minutes, and the
+      barangay-scaleevacuationplansarerarelytestedagainstexplicit authorsstresstheneedforrapidevacuation[3].Attheprovincial
+      time,route-capacity,andshelter-capacityconstraints.Thispaper level,theThinkHazardscreeningtoolclassifiesCamarinesNorte
+      presents the design and current progress of a simulation-based ashavingahightsunamihazard,withagreaterthan40%chance
+      decision-supportmodelforassessingandimprovingtsunamievac- ofapotentiallydamagingtsunamiinthenext50years[4].These
+      uation routes in Barangay Gubat, Daet, Camarines Norte. The conditionsmakeevacuationplanningforcoastalbarangayssuch
+      plannedmodelintegratesadocumentedtsunamiinundationlayer, asGubatinDaetapracticalnecessity. ThePhilippineDisaster
+      ascreening-levelestimateofoffshoretsunamiarrivaltimebased Risk Reduction and Management Act of 2010 (Republic Act
+      onwaterdepth,averifiedpedestrianandvehiclenetwork,privacy- No.10121)institutionalizesdisasterriskreductionandmanage-
+      preserving aggregate population origins, and confirmed evacua- ment planning down to the local level [5], so barangay-scale
+      tiondestinations.Adiscrete-eventsimulationwillcompareroute, evacuationplansarebothalegalandasafetyconcern.
+      destination,andtransport-modescenariosintermsofclearance Tsunami evacuation planning requires spatial information
+      time,linkcongestion,unreachablegroups,andshelter-capacityex- about areas that may be inundated, the people and facilities
+      ceedance.Atthecurrentstage,aQGISworkflowgeoreferencesa locatedinthoseareas,andtheroutesanddestinationsavailable
+      population-mapimage,tracesaprovisionalstudy-areaboundary, forevacuation. PHIVOLCSpublishesinformationontsunami-
+      andclipsasuppliedinundationlayer,whileawebprototypeapplies pronecoastalareasinthePhilippines[6],butahazardmapalone
+      deterministicshortest-pathassignmentwithasimplifiedcapacity- does not establish whether residents can reach a safe destina-
+      delayestimatetosynthetic,schematicdata.Thesecomponentsare tion within a particular time. That assessment also requires a
+      preliminaryandproducenovalidatedfindingsforGubat.Thepa- verifiedstudy-areaboundary,populationdistribution,connected
+      peralsodocumentsthedatalimitations,verificationandvalidation pedestrian routes, and confirmed evacuation destinations and
+      plan,andstakeholderreviewrequiredbeforeanyresultscaninform capacities. Intheabsenceoftheseinputs,mappedhazardareas
+      planning.                            androuteestimatesshouldbetreatedasscreeninginformation
+                                           ratherthanoperationalguidance.           
+      Keywords—tsunamievacuation,evacuationrouteoptimization,geo-                   
+      graphicinformationsystems(GIS),discrete-eventsimulation,deci- B.RelatedWork   
+      sionsupport,disasterriskreduction,BarangayGubat,Camarines GIS-basedevacuationassessment. Geographicinformationsys-
+      Norte                                tems (GIS) and network analysis have been used to estimate
+                                           evacuation accessibility by connecting population locations,
+                   I.INTRODUCTION                                                   
+                                           roadgraphs,pedestriantravelspeeds,andcandidatesafeareas.
+      A.BackgroundandMotivation            Pérocheetal.developedagraph-basedapproachforMartinique
+      ThePhilippinesisexposedtotsunamisgeneratedbyoffshoresub- thatusedshortest-pathanalysistocomparetheoreticalroutesand
+      ductionzonesandothersubmarinefaults. The1976MoroGulf traveltimeswithatsunamitravel-timescenario[7]. González-
+      earthquake(magnitude8.1)producedatsunamithatdevastated Rianchoetal.presentedabroaderframeworkforElSalvador
+      morethan700kmofcoastline,andpost-eventsurveysattributed that combines tsunami hazard characteristics and arrival time
+      mostofthedeathstothetsunamiratherthantogroundshaking withexposedpopulation,shelters,roadnetworks,warningtim-
+      [1]. The Philippine Institute of Volcanology and Seismology ing,evacuationtime,andpossiblerisk-reductionmeasures[8].
+      (PHIVOLCS)haswarnedthat,foralargeearthquakenearthe IntheUnitedStatesPacificNorthwest,WoodandSchmidtlein
+      PhilippineTrench,tsunamiwavescouldreachsomecoastlines appliedanisotropicleast-cost-distancemodelingtoestimatethe
+      withinminutes,leavingcommunitiesonlyafewminutestoevac- pedestrian-evacuationpotentialofcommunitiesfacingCascadia-
+      uate[2].RecentscenariomodelingforanotherPhilippinesource, relatedtsunamis[9],andlaterextendedtheapproachtopedes-

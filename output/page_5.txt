@@ -1,0 +1,81 @@
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+      tionmodelissufficientlyrepresentativeforitsintendedplanning [3] L.P.NawanaoJr.,N.T.Ramos,T.Baba,N.Chikasada,andK.
+      usebycomparinginputsandoutputswithdocumentedlocaldata, Satake,“SeismicandtsunamihazardpotentialoftheNegros–Sulu
+      establishedevacuationinformation,andreviewbyappropriate megathrust,Philippines,”EGUspherepreprintegusphere-2025-
+      localdisaster-managementstakeholders. Thesimplifiedarrival 4837, 2025, doi: 10.5194/egusphere-2025-4837.(Preprint; not
+                                              peerreviewed.)                        
+      estimatecanonlybecomparedwithanauthoritativetravel-time                       
+      product or model output if one is available for a compatible [4] GFDRR, “ThinkHazard!: Camarines Norte, Bicol Re-
+      source scenario and location. Without such comparison data, gion, Philippines – Tsunami.” [Online]. Available:
+      arrival-timedisplaysand10-/15-minutecaseswillremainillus- https://thinkhazard.org/en/report/24241-philippines-region-
+                                              v-bicol-region-camarines-norte/TS.[Accessed:Dec.1,2026].
+      trativesensitivityresults,notvalidatedpredictions. Verification               
+      andvalidationwillbetreatedasseparatechecksofimplementa- [5] RepublicofthePhilippines,“AnActStrengtheningthePhilippine
+      tioncorrectnessandfitnessfortheintendedreal-worldquestion DisasterRiskReductionandManagementSystem,Providingfor
+      [16,17].                                theNationalDisasterRiskReductionandManagementFrame-
+                                              workandInstitutionalizingtheNationalDisasterRiskReduction
+      G.DataLimitationsandValidationRequirements and Management Plan, Appropriating Funds Therefor and for
+      The current network model uses synthetic schematic origins, OtherPurposes,”RepublicActNo.10121,May27,2010.
+      roads,populations,anddestinations;itdoesnotrepresentvehi- [6] DOST–PHIVOLCS, “Tsunami Prone Areas in the Philip-
+      clesordemographicandmobilitycohorts. TheGISboundary pines,” map, revised Mar. 2013. [Online]. Available:
+      isprovisional,andthesourceandscenariorepresentedbythe https://gisweb.phivolcs.dost.gov.ph/phivolcs_hazardmaps/
+      suppliedtsunamilayermustbedocumentedbeforeitshazardval- 00.%20Philippines/Tsunami%20Prone%20Areas_2013.pdf.
+      uesareinterpreted. Theclippedinundationlayercontainsdepth [Accessed:Oct.18,2026].
+      categoriesbutnotimestamp,arrival-time,orvelocityfield. The [7] M.Péroche, F.Leone, andR.Gutton, “Anaccessibilitygraph-
+      reportedfour-lanenational-highwayconnectionandpedestrian basedmodeltooptimizetsunamievacuationsitesandroutesin
+      use of some road sections have not yet been verified through Martinique,France,”AdvancesinGeosciences,vol.38,pp.1–8,
+      fieldmeasurementsorlocalroadrecordsandarenotrepresented 2014,doi:10.5194/adgeo-38-1-2014.
+      inthecurrentprototype. Theproposedbathymetry-basedarrival [8] P. González-Riancho, I. Aguirre-Ayerbe, I. Aniel-Quiroga, S.
+      screendependsontheselectedsourcescenarioandthequality Abad, M. González, J. Larreynaga, F. Gavidia, O. Q. Gutiér-
+      andresolutionofthebathymetricgrid;coarseglobalgridsmay rez,J.A.Álvarez-Gómez,andR.Medina,“Tsunamievacuation
+      notresolvenearshorechannels,bays,orcoastalfeaturesimpor- modellingasatoolforriskreduction:Applicationtothecoastal
+                                              areaofElSalvador,”Nat.HazardsEarthSyst.Sci.,vol.13,pp.
+      tanttolocalpropagation. Itestimatesoffshoretraveltimeonly                     
+                                              3249–3270,2013,doi:10.5194/nhess-13-3249-2013.
+      anddoesnotreproducewavegeneration,coastalrun-up,currents,                     
+      ortime-varyinginlandflooding. Accordingly,the10-/15-minute [9] N.J.WoodandM.C.Schmidtlein,“Anisotropicpathmodeling
+                                              toassesspedestrian-evacuationpotentialfromCascadia-related
+      casesandanycomputedarrival-timeanimationmustbelabeled                         
+                                              tsunamisintheUSPacificNorthwest,”NaturalHazards,vol.62,
+      as exploratory assumptions unless validated or replaced with                  
+                                              no.2,pp.275–300,2012,doi:10.1007/s11069-011-9994-2.
+      suitableauthoritativeoutputs.                                                 
+        Completing the planned project requires an authoritative [10] N. J. Wood, J. M. Jones, M. Schmidtlein, J. Schelling, and T.
+                                              Frazier,“Pedestrianflow-pathmodelingtosupporttsunamievac-
+      boundary,documentedhazarddata,verifiedpedestrianandvehi-                      
+                                              uation and disaster relief planning in the U.S. Pacific North-
+      cleroutesandusableroadcapacity,confirmeddestinationsand                       
+                                              west,” Int. J. Disaster Risk Reduct., vol. 18, pp. 41–55, 2016,
+      capacities,privacy-preservingaggregatepopulationandmobility                   
+                                              doi:10.1016/j.ijdrr.2016.05.010.      
+      inputs,anddefensiblemode-specificvehicleassumptions. Any                      
+                                           [11] N. J. Wood, J. Jones, J. Peters, and K. Richards, “Pedestrian
+      stochasticdistributions,route-optimizationcriteria,andmodel                   
+                                              evacuation modeling to reduce vehicle use for distant tsunami
+      parameters must also be documented and justified. The inte-                   
+                                              evacuationsinHawai'i,”Int.J.DisasterRiskReduct.,vol.28,pp.
+      gratedmodelmustbeverifiedandreviewedwithrelevantlocal                         
+                                              271–283,2018,doi:10.1016/j.ijdrr.2018.03.009.
+      stakeholdersbeforeitsresultsareinterpretedforplanning;itis                    
+                                           [12] E.Mas,A.Suppasri,F.Imamura,andS.Koshimura,“Agent-based
+      notanemergency-navigationtool.                                                
+                                              simulation of the 2011 Great East Japan Earthquake/Tsunami
+                    REFERENCES                evacuation:Anintegratedmodeloftsunamiinundationandevac-
+                                              uation,”J.NaturalDisasterSci.,vol.34,no.1,pp.41–57,2012,
+       [1] DOST–PHIVOLCS, “1976 August 17 Mw 8.1 Moro Gulf                          
+                                              doi:10.2328/jnds.34.41.               
+         earthquake,” Destructive Earthquakes of the Philippines. [On-              
+         line]. Available: https://www.phivolcs.dost.gov.ph/destructive- [13] Z.WangandG.Jia,“Simulation-basedandrisk-informedassess-
+         earthquake-of-the-philippines/1976-august-17-mw8-1-moro- mentoftheeffectivenessoftsunamievacuationroutesusingagent-
+         gulf-earthquake/.[Accessed:Dec.1,2026]. basedmodeling:AcasestudyofSeaside,Oregon,”Int.J.Disaster
+                                              RiskSci.,vol.13,no.1,pp.66–86,2022,doi: 10.1007/s13753-
+       [2] GMA Integrated News, “PHIVOLCS: Only 2 to 15 minutes                     
+                                              021-00387-x.                          
+         to evacuate if magnitude 8.7 quake hits PH Trench,” Jul. 30,               
+         2025. [Online]. Available: https://www.gmanetwork.com/ [14] A. Sadeghi, F. Aros-Vera, R. Montufar, and M. Grijalva, “A
+         news/topstories/nation/954321/phivolcs-only-2-to-15-minutes- simulation-baseddecisionsupportframeworkfortsunamievac-
+         to-evacuate-if-magnitude-8-7-quake-hits-ph-trench/story/. uationincoastalareas,”J.Simulation,publishedonlineMay20,
+         [Accessed:Dec.1,2026].               2026,doi:10.1080/17477778.2026.2665721.

@@ -1,0 +1,99 @@
+                                                                                    
+                                                                                    
+                                                                                    
+                                                                                    
+      minutes. Thisisadeterministicscreeningestimate;itdoesnot whereappropriate. Apreliminarytricyclescenariomaytestfour
+      simulatemovementorqueuesovertime.    orfiveevacuatingpassengerspervehicle,derivedfromthere-
+        Theinterfaceallowstheusertovarythepopulation,walking- portedassumptionoffiveorsixoccupantsincludingthedriver;
+      speed,andsegment-capacitymultipliers;setadeparturedelay thedriverisnotcountedasanevacueeseat. Thiscapacityrange
+      andcomparisonwindow;andcloseselectedsegments. Itreports mustbecheckedagainsttheactualvehicletypeandapplicable
+      assignedroutes,estimatedcompletiontime,theestimatednum- localguidancebeforeitisusedinfinalresults.
+      berofpeoplecompletingevacuationwithintheselectedwindow, Vehiclemovementwillrequireseparateinputsandcapacity
+      unreachablegroups,anddestination-capacityoverflow. These unitsfrompedestrianmovement,includingvehicleavailability
+      outputsdescribeonlythesyntheticscenarioinputs. Theyarenot by mode, passenger capacity, driver availability, travel speed,
+      validatedpredictionsorrecommendationsforanactualevacu- and vehicle flow capacity on each road segment. These data
+      ation. Thepresentimplementationisadeterministicaggregate are not currently represented in the prototype. If household-
+      route-and-capacityestimator;itdoesnotyetexecuteadiscrete- levelormode-specificdatacannotbeobtainedinanapproved
+      eventsimulationwithaneventcalendarandtime-varyingqueues. form,thestudywillcompareclearlylabeledsensitivityscenarios
+                                           rather than infer the actual local fleet. Any age- or mobility-
+      D.PlannedDiscrete-EventSimulationandRouteAssessment                           
+                                           relatedpopulationcountswilllikewisebeusedonlyinaggregate,
+      The planned integrated model will represent evacuation as a                   
+                                           privacy-protectingform;smallgroupsthatcouldriskidentifica-
+      discrete-eventsystemwhosestatechangesateventtimes. After                      
+                                           tionwillbecombinedintobroaderzonesoromitted. Ifreliable
+      an evacuation scenario is initialized, entities will depart from              
+                                           cohortcountsareunavailable,cohortproportionswillbevaried
+      their origins, request access to route segments, wait when a                  
+                                           as assumptions and will not be presented as measured demo-
+      capacity-constrainedsegmentisunavailable,traverselinks,and                    
+                                           graphics.                                
+      arriveatacandidatedestination. Thesimulationclockwillad-                      
+                                             StakeholderinformationindicatesthatBarangayGubatcon-
+      vancetothenextscheduledevent,suchasadeparture,linkentry,                      
+                                           nectstoafour-lanenationalhighway,whilesomeroadsections
+      link exit, destination arrival, or estimated tsunami arrival at a             
+                                           arealsocommonlyusedbypedestriansaswalkingspace. The
+      coastalreferencecell;theeventroutinewillupdatetheaffected                     
+                                           nominal lane count will not be treated as a direct measure of
+      entityandsystemstateandscheduleanyresultingevent. Link                        
+                                           evacuation capacity. In the integrated network, highway and
+      queuesanddestinationoccupancywillberecordedsocongestion                       
+                                           connecting-roadsegmentsshouldbeclassifiedbytheirobserved
+      andcapacitylimitsarerepresentedexplicitly. Evacuationcom-                     
+                                           usablewidth,directionallanes,pedestrianspace,obstructions,
+      pletiontimeswillbecomparedwiththeapplicablecoastal-arrival                    
+                                           andwhetherpeopleandvehiclessharethesamespace. These
+      deadline for each scenario. Because the available inundation                  
+                                           conditions must be confirmed through field observation and,
+      layerhasnotimedimension,thiscomparisonwillnotclaimto                          
+                                           whereavailable,localroadrecords. Untilthen,themodelwill
+      showthetimeatwhichfloodingreachesindividualinlandroads,                       
+                                           testalternativeeffective-capacityassumptionsandidentifythem
+      buildings,orshelters. Alongsidethebathymetry-basedestimate,                   
+                                           asscenariosratherthanmeasuredtrafficconditions.
+      hypothetical10-and15-minutecoastal-arrivalcaseswillberun                      
+                                             Routeassessmentwillcompareabaselinenetworkwithalter-
+      assensitivitytests;thesevaluesareassumptionsratherthanmea-                    
+                                           nativessuchasdocumentedlinkclosuresanddifferentdestina-
+      suredorofficialarrivaltimes. Thisevent-orienteddesignuses                     
+                                           tionassignments. Theplannedoptimizationwillseekfeasible
+      standarddiscrete-eventconcepts:entities,attributes,events,state               
+                                           assignments that reduce evacuation clearance time and avoid
+      variables,resources,queues,andasimulationclock[14,17].                        
+                                           unreachablegroupsordestination-capacityexceedance,subject
+        Thefinalmodelisplannedtoincludebothdeterministicbase-                       
+                                           to route accessibility, link capacity, and shelter capacity con-
+      linescenariosandstochasticreplicationswhendefensibleinput                     
+                                           straints. Performancemeasureswillincludetotalormaximum
+      data are available. A pseudo-random number generator will                     
+                                           clearance time, the number or share reaching safety within a
+      beusedtosampleuncertainquantitiessuchasgroupdeparture                         
+                                           statedplanningwindow,linkcongestion,peoplewithoutafeasi-
+      timesorwalkingspeedsfromdocumenteddistributions. Distri-                      
+                                           bleroute,anddestinationoverflow. Thefinaldecisioncriteria
+      butionparameterswillbeestimatedfromlocalorauthoritative                       
+                                           andanytrade-offsamongthesemeasureswillbespecifiedbe-
+      data where possible; otherwise, the study will report sensitiv-               
+                                           fore interpreting scenario results. The present nearest-shelter
+      ity scenarios rather than present unsupported distributions as                
+                                           assignmentisabaselineonly;itisnottheplannednetwork-wide
+      measuredfacts. Arecordedrandomseedandrepeatedrunswill                         
+                                           optimization.                            
+      supportreproducibilityandcomparisonofvariabilityinevacua-                     
+      tionoutcomes[14].                    F.PlannedVerificationandValidation       
+                                           Verificationwillcheckwhethertheimplementationfollowsthe
+      E.MobilityandVehicleScenarios                                                 
+                                           conceptual model: event ordering, time and unit calculations,
+      The planned model will compare walking-only and vehicle-                      
+                                           conservationofthetotalpopulation,routeconnectivity,capacity
+      assistedevacuationscenarios.Theclient-providedassumptionof                    
+                                           handling,andexpectedbehaviorinsimplehand-checkablecases.
+      oneavailablevehicleperhouseholdwillbetreatedasascenario                       
+                                           Thetsunami-arrivalcalculationwillalsobecheckedagainstthe
+      input,notasaverifiedvehiclecount. Tricycleswillbeexamined                     
+                                           shallow-waterspeedformulaatfixeddepths,andtestswillcon-
+      asalocallyrelevantvehicletypebasedonprojectstakeholder                        
+                                           firmthatestimatedtraveltimechangesconsistentlywithwater
+      input,withmotorcyclesandcarsincludedasalternativemodes                        
+                                           depthandpathlength. Validationwillassesswhethertheevacua-
