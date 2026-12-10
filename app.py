@@ -1,5 +1,12 @@
 from pathlib import Path
+import json
 import math
+import os
+import threading
+import time
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 import numpy as np
 import pandas as pd
@@ -81,6 +88,8 @@ st.markdown(
 map_pdf_path = Path(__file__).parent / "gubat_tsunami_exposure_map.pdf"
 map_preview_path = Path(__file__).parent / "gubat_tsunami_exposure_map_preview.png"
 project_dir = Path(__file__).parent
+_nominatim_rate_lock = threading.Lock()
+_nominatim_last_request = 0.0
 
 road_review_png = Path(__file__).parent / "output" / "daet_basud_road_review.png"
 road_review_pdf = Path(__file__).parent / "output" / "daet_basud_road_review.pdf"
@@ -106,10 +115,26 @@ tsunami_time_series_available = bool(tsunami_scenarios)
 # will be enabled only after the frame loader and timeline engine exist.
 tsunami_playback_engine_available = False
 
-scenario_status = st.status("Updating evacuation scenario…", expanded=True)
-scenario_status.write(
-    "Refreshing group assignments and map layers. The first pass builds the road graph; later updates reuse "
-    "the cached graph and candidate routes. Please wait while this calculation finishes."
+scenario_loading_placeholder = st.empty()
+scenario_loading_placeholder.markdown(
+    """
+    <style>
+    .scenario-loading-overlay { position: fixed; inset: 0; z-index: 1000000; display: flex;
+      align-items: center; justify-content: center; background: rgba(15, 23, 42, .34); backdrop-filter: blur(2px); }
+    .scenario-loading-card { width: min(460px, calc(100vw - 40px)); padding: 28px 32px; border-radius: 16px;
+      background: white; color: #1f2937; box-shadow: 0 16px 50px rgba(15, 23, 42, .28); text-align: center; font-family: sans-serif; }
+    .scenario-loading-wheel { width: 42px; height: 42px; margin: 0 auto 16px; border: 5px solid #e5e7eb;
+      border-top-color: #c9364b; border-radius: 50%; animation: scenario-spin .8s linear infinite; }
+    @keyframes scenario-spin { to { transform: rotate(360deg); } }
+    .scenario-loading-title { font-size: 20px; font-weight: 650; margin-bottom: 8px; }
+    .scenario-loading-copy { color: #667085; font-size: 14px; line-height: 1.5; }
+    </style>
+    <div class="scenario-loading-overlay"><div class="scenario-loading-card">
+      <div class="scenario-loading-wheel"></div><div class="scenario-loading-title">Updating the scenario</div>
+      <div class="scenario-loading-copy">Applying this step’s settings, replaying route queues, and comparing candidate roads. The first calculation can take longer while the road graph is prepared.</div>
+    </div></div>
+    """,
+    unsafe_allow_html=True,
 )
 
 try:
@@ -117,11 +142,24 @@ try:
     origin_zones = pd.read_csv(Path(__file__).parent / "data" / "origin_zones.csv")
     gubat_zone = origin_zones.loc[origin_zones["zone_id"].astype(str) == "GUBAT"].iloc[0]
     gubat_population_total = int(gubat_zone["population_total"])
+    population_reference = pd.read_csv(Path(__file__).parent / "data" / "population_by_barangay.csv")
+    population_reference_totals = dict(zip(
+        population_reference["area_id"].astype(str),
+        population_reference["population_total"].astype(int),
+    ))
+    population_reference_labels = dict(zip(
+        population_reference["area_id"].astype(str),
+        population_reference["area_name"].astype(str),
+    ))
+    if population_reference_totals.get("GUBAT") != gubat_population_total:
+        raise ValueError("The Gubat total in the population reference CSV does not match origin_zones.csv.")
+    if "DAET_TOTAL" not in population_reference_totals:
+        raise ValueError("The population reference CSV is missing the whole-Daet total.")
     origin_candidates = pd.read_csv(Path(__file__).parent / "data" / "origin_zone_candidates.csv")
     include_candidate = origin_candidates["include_in_gubat_origins"].astype(str).str.lower().isin({"true", "1", "yes"})
     origin_candidates = origin_candidates.loc[include_candidate].copy()
 except Exception as exc:
-    scenario_status.update(label="App data could not be loaded", state="error")
+    scenario_loading_placeholder.empty()
     st.error(f"Could not load the project data: {exc}")
     st.stop()
 
@@ -138,14 +176,41 @@ selected_origin_ids = [
     str(zone_id) for zone_id in st.session_state.get(origin_widget_key, [])
     if str(zone_id) in origin_labels
 ]
+st.session_state.setdefault("committed_population_origin_ids", selected_origin_ids.copy())
 scenario_people_limit_key = "scenario_people_limit"
+population_reference_key = "population_reference_id"
+population_reference_widget_key = "population_reference_widget"
+# One-time migration repairs sessions that carried a stale run cap (for
+# example, 1) while retaining the older 6,502-person origin allocations.
+population_reference_migration_key = "population_reference_migration_v1"
+if not st.session_state.get(population_reference_migration_key, False):
+    st.session_state[population_reference_key] = "GUBAT"
+    st.session_state[population_reference_widget_key] = "GUBAT"
+    st.session_state[scenario_people_limit_key] = gubat_population_total
+    st.session_state["scenario_people_limit_widget"] = gubat_population_total
+    if selected_origin_ids:
+        default_people, remainder = divmod(gubat_population_total, len(selected_origin_ids))
+        for index, zone_id in enumerate(selected_origin_ids):
+            people = default_people + (1 if index < remainder else 0)
+            st.session_state[f"origin_people_cap_{zone_id}"] = people
+            st.session_state[f"origin_people_cap_widget_{zone_id}"] = people
+    st.session_state[population_reference_migration_key] = True
+st.session_state.setdefault(population_reference_widget_key, st.session_state[population_reference_key])
+population_reference_options = ["GUBAT"] + [
+    str(area_id) for area_id in population_reference["area_id"].astype(str)
+    if str(area_id) not in {"GUBAT", "DAET_TOTAL"}
+] + ["DAET_TOTAL", "CUSTOM"]
+if st.session_state[population_reference_widget_key] not in population_reference_options:
+    st.session_state[population_reference_widget_key] = "GUBAT"
 scenario_people_limit = max(1, min(
-    100_000,
+    200_000,
     int(st.session_state.setdefault(
         scenario_people_limit_key,
         st.session_state.get("scenario_people_limit_widget", gubat_population_total),
     )),
 ))
+st.session_state["scenario_people_limit_widget"] = scenario_people_limit
+MAX_SCENARIO_PEOPLE = max(200_000, max(population_reference_totals.values()))
 origin_people_caps = {}
 remaining_people = scenario_people_limit
 if selected_origin_ids:
@@ -167,7 +232,22 @@ departure_delay = int(st.session_state.setdefault("departure_delay", 0))
 planning_window = int(st.session_state.setdefault("planning_window", 20))
 route_strategy = str(st.session_state.setdefault("route_strategy", "Fastest estimated route"))
 spread_groups_across_routes = bool(st.session_state.setdefault("spread_groups_across_routes", True))
+route_alternative_count = max(1, min(12, int(st.session_state.setdefault("route_alternative_count", 8))))
+st.session_state["route_alternative_count"] = route_alternative_count
 route_load_penalty_min = float(st.session_state.setdefault("route_load_penalty_min", 4.0))
+ROAD_CAPACITY_CLASSES = {
+    "major": {"label": "Main roads · OSM trunk / primary", "highways": {"trunk", "primary"}, "default_width_m": 2.0},
+    "collector": {"label": "Collector roads · OSM secondary / tertiary", "highways": {"secondary", "tertiary", "primary_link", "secondary_link", "tertiary_link"}, "default_width_m": 1.5},
+    "local": {"label": "Local streets · residential / unclassified / service", "highways": {"residential", "unclassified", "service", "living_street", "road"}, "default_width_m": 1.0},
+    "path": {"label": "Paths · footway / path / track / steps", "highways": {"footway", "path", "pedestrian", "steps", "track", "bridleway"}, "default_width_m": 0.8},
+}
+road_capacity_flow_rate = float(st.session_state.setdefault("road_capacity_flow_rate", 23.0))
+road_capacity_widths = {
+    capacity_class: float(st.session_state.setdefault(
+        f"road_capacity_width_{capacity_class}", details["default_width_m"]
+    ))
+    for capacity_class, details in ROAD_CAPACITY_CLASSES.items()
+}
 population_scale = float(st.session_state.setdefault("demo_population_scale", 1.0))
 capacity_scale = float(st.session_state.setdefault("demo_capacity_scale", 1.0))
 closed_edges = set(st.session_state.setdefault("demo_closed_edges", []))
@@ -209,10 +289,14 @@ scenario_signature = (
     tuple((zone_id, tuple(origin_pin_shares.get(zone_id, {}).items())) for zone_id in selected_origin_ids),
     small_party_share_pct, departure_window_min, random_seed, speed_scale, departure_delay,
     planning_window, route_strategy, spread_groups_across_routes, route_load_penalty_min,
+    route_alternative_count, road_capacity_flow_rate, tuple(road_capacity_widths.items()),
     str(st.session_state.get("map_extent", "Daet")),
 )
 if st.session_state.get("simulation_run_signature") != scenario_signature:
     st.session_state["simulation_started"] = False
+if st.session_state.pop("start_simulation_after_refresh", False):
+    st.session_state["simulation_run_signature"] = scenario_signature
+    st.session_state["simulation_started"] = True
 
 result = run_simulation(
     inputs,
@@ -267,7 +351,7 @@ def load_routing_graphs(base_dir: str, graph_revision: tuple[int, int]):
             str(edge.from_node), str(edge.to_node), length_m=length_m,
             free_flow_min=free_flow_min, highway=str(edge.highway), name=road_name,
         )
-        if highway_tag == "construction" or foot_tag in denied | {"use_sidepath"}:
+        if highway_tag in {"construction", "motorway", "motorway_link"} or foot_tag in denied | {"use_sidepath"}:
             continue
         if foot_tag not in allowed and access_tag in denied:
             continue
@@ -308,7 +392,7 @@ def load_routing_graphs(base_dir: str, graph_revision: tuple[int, int]):
 def compute_destination_path_options(
     routing_graph, origins, destination_node_ids, route_component_for_node,
     route_strategy, spread_groups_across_routes, hazard_edge_exposure, exposure_priority,
-    speed_scale,
+    speed_scale, route_alternative_count,
 ):
     """Calculate a small set of candidate paths per origin and receiving pin."""
     destination_path_options = {}
@@ -326,7 +410,7 @@ def compute_destination_path_options(
                 )
             else:
                 path_weight = "free_flow_min"
-            max_alternatives = 3 if spread_groups_across_routes else 1
+            max_alternatives = max(1, int(route_alternative_count)) if spread_groups_across_routes else 1
             try:
                 candidate_paths = nx.shortest_simple_paths(
                     routing_graph, origin_node_id, destination_node_id, weight=path_weight
@@ -562,18 +646,26 @@ def add_evacuation_movement_animation(
     if not group_routes or speed_mps <= 0:
         return 0
 
-    colors = ["#9B4DFF", "#FF4F00", "#00B8F0", "#FF1744", "#00C853", "#FFD600"]
+    # Moving groups use a dedicated high-visibility palette with a white halo,
+    # separate from the destination-colored route lines underneath them.
+    colors = ["#FDE047"]
     pin_index_by_node = {str(node_id): index for index, node_id in enumerate(destination_node_ids)}
-    trace_index_by_pin = {}
+    trace_indices_by_pin = {}
     for pin_index, node_id in enumerate(destination_node_ids):
-        trace_index_by_pin[str(node_id)] = len(fig.data)
+        trace_indices_by_pin[str(node_id)] = [len(fig.data), len(fig.data) + 1]
         fig.add_trace(go.Scattermapbox(
             lon=[], lat=[], mode="markers",
-            marker={
-                "size": [], "color": colors[pin_index % len(colors)], "opacity": 1.0,
-            },
+            marker={"size": [], "color": "#ffffff", "opacity": 1.0},
             customdata=[],
-            name=f"Evacuee groups moving to Pin {pin_index + 1}",
+            name="Moving-group halo",
+            showlegend=False,
+            hoverinfo="skip",
+        ))
+        fig.add_trace(go.Scattermapbox(
+            lon=[], lat=[], mode="markers",
+            marker={"size": [], "color": colors[0], "opacity": 1.0},
+            customdata=[],
+            name=f"Moving evacuee groups · Pin {pin_index + 1}",
             hovertemplate=(
                 "%{customdata[0]}<br>Synthetic group size: %{customdata[1]} people<br>"
                 "Moving to Pin %{customdata[2]}"
@@ -585,7 +677,7 @@ def add_evacuation_movement_animation(
     path_cache = {}
     for group in group_routes:
         node_ids = [str(node_id) for node_id in group["nodes"]]
-        if len(node_ids) < 2 or str(group["destination_node_id"]) not in trace_index_by_pin:
+        if len(node_ids) < 2 or str(group["destination_node_id"]) not in trace_indices_by_pin:
             continue
         path_key = (str(group["destination_node_id"]), tuple(node_ids))
         if path_key not in path_cache:
@@ -626,7 +718,7 @@ def add_evacuation_movement_animation(
     step_min = end_min / frame_count if end_min > 0 else 1.0
     times = [index * step_min for index in range(frame_count + 1)]
     frame_names = [f"evacuation-{index:03d}" for index in range(len(times))]
-    moving_trace_indices = [trace_index_by_pin[node_id] for node_id in destination_node_ids]
+    moving_trace_indices = [trace_index for node_id in destination_node_ids for trace_index in trace_indices_by_pin[str(node_id)]]
     frames = []
 
     for frame_index, minute in enumerate(times):
@@ -654,15 +746,21 @@ def add_evacuation_movement_animation(
             slot["customdata"].append([
                 str(group["origin"]), int(group["group_size"]), pin_index_by_node[destination] + 1,
             ])
-        frame_data = [
-            go.Scattermapbox(
-                lon=pin_positions[str(node_id)]["lon"],
-                lat=pin_positions[str(node_id)]["lat"],
-                marker={"size": pin_positions[str(node_id)]["sizes"]},
-                customdata=pin_positions[str(node_id)]["customdata"],
-            )
-            for node_id in destination_node_ids
-        ]
+        frame_data = []
+        for node_id in destination_node_ids:
+            slot = pin_positions[str(node_id)]
+            frame_data.extend((
+                go.Scattermapbox(
+                    lon=slot["lon"], lat=slot["lat"],
+                    marker={"size": [size + 10 for size in slot["sizes"]], "color": "#ffffff"},
+                    customdata=slot["customdata"],
+                ),
+                go.Scattermapbox(
+                    lon=slot["lon"], lat=slot["lat"],
+                    marker={"size": slot["sizes"], "color": colors[0]},
+                    customdata=slot["customdata"],
+                ),
+            ))
         frames.append(go.Frame(
             name=frame_names[frame_index], data=frame_data, traces=moving_trace_indices,
         ))
@@ -789,23 +887,140 @@ def nearest_road_node_for_pin(lon, lat, road_nodes):
     distances = np.hypot(dx, dy)
     nearest_index = distances.idxmin()
     row = road_nodes.loc[nearest_index]
-    return str(row["node_id"]), float(distances.loc[nearest_index])
+    node_id = row.get("node_id", nearest_index)
+    return str(node_id), float(distances.loc[nearest_index])
 
 
 def clear_map_search_selection():
     st.session_state["map_search_selected"] = None
+    st.session_state.pop("map_search_related_query", None)
+    st.session_state.pop("map_search_related_area", None)
+    st.session_state.pop("map_search_lookup_error", None)
 
 
-def apply_origin_pin_share_preset(mode_key, share_key):
-    """Copy a selected preset into the numeric share used by the model."""
-    selected = st.session_state.get(mode_key, "Custom…")
-    if selected != "Custom…":
-        st.session_state[share_key] = int(str(selected).removesuffix("%"))
+def apply_population_reference():
+    """Set the run cap from a CBMS preset and distribute it across active origins."""
+    selected_id = str(st.session_state.get(population_reference_widget_key, "GUBAT"))
+    if selected_id == "CUSTOM":
+        st.session_state[population_reference_key] = "CUSTOM"
+        return
+    total = int(population_reference_totals.get(selected_id, gubat_population_total))
+    st.session_state[population_reference_key] = selected_id
+    st.session_state[scenario_people_limit_key] = total
+    st.session_state["scenario_people_limit_widget"] = total
+    active_origins = [
+        str(zone_id) for zone_id in st.session_state.get(origin_widget_key, [])
+        if str(zone_id) in origin_labels
+    ]
+    if active_origins:
+        base_count, remainder = divmod(total, len(active_origins))
+        for index, zone_id in enumerate(active_origins):
+            people = base_count + (1 if index < remainder else 0)
+            st.session_state[f"origin_people_cap_{zone_id}"] = people
+            st.session_state[f"origin_people_cap_widget_{zone_id}"] = people
 
 
-def persist_scenario_widget_value(widget_key, value_key):
-    """Keep a scenario value when its step-specific widget is not rendered."""
-    st.session_state[value_key] = st.session_state[widget_key]
+def persist_scenario_people_limit():
+    """Persist a manually edited run cap and mark the population preset as custom."""
+    total = int(st.session_state.get("scenario_people_limit_widget", gubat_population_total))
+    st.session_state[scenario_people_limit_key] = total
+    selected_id = str(st.session_state.get(population_reference_widget_key, "GUBAT"))
+    if selected_id != "CUSTOM" and total != population_reference_totals.get(selected_id):
+        st.session_state[population_reference_key] = "CUSTOM"
+        st.session_state[population_reference_widget_key] = "CUSTOM"
+
+
+def commit_people_step(next_step):
+    """Commit people/origin form values only when the user leaves this step."""
+    previous_origins = list(st.session_state.get("committed_population_origin_ids", []))
+    st.session_state[origin_widget_key] = list(st.session_state.get(origin_widget_key, []))
+    selected_reference = str(st.session_state.get(population_reference_widget_key, "GUBAT"))
+    origins_changed = st.session_state[origin_widget_key] != previous_origins
+    if selected_reference == "CUSTOM":
+        st.session_state[population_reference_key] = "CUSTOM"
+    elif origins_changed or selected_reference != str(st.session_state.get(population_reference_key, "GUBAT")):
+        apply_population_reference()
+    else:
+        st.session_state[population_reference_key] = selected_reference
+    st.session_state["committed_population_origin_ids"] = list(st.session_state[origin_widget_key])
+    persist_scenario_people_limit()
+    for zone_id in st.session_state[origin_widget_key]:
+        widget_key = f"origin_people_cap_widget_{zone_id}"
+        value_key = f"origin_people_cap_{zone_id}"
+        if widget_key in st.session_state:
+            st.session_state[value_key] = int(st.session_state[widget_key])
+    for widget_key, value_key in (
+        ("small_party_share_pct_widget", "small_party_share_pct"),
+        ("departure_window_min_widget", "departure_window_min"),
+        ("random_seed_widget", "random_seed"),
+    ):
+        if widget_key in st.session_state:
+            st.session_state[value_key] = st.session_state[widget_key]
+    if int(next_step) == 3 and not st.session_state[origin_widget_key]:
+        st.session_state["scenario_wizard_step"] = 2
+        st.session_state["wizard_validation_message"] = "Select at least one origin area before continuing."
+    else:
+        st.session_state["scenario_wizard_step"] = int(next_step)
+        st.session_state.pop("wizard_validation_message", None)
+
+
+def commit_allocation_step(next_step):
+    """Commit pin capacities and origin shares on the allocation step action."""
+    for node_id in scenario_destination_ids:
+        widget_key = f"receiving_capacity_widget_{node_id}"
+        if widget_key in st.session_state:
+            st.session_state[f"receiving_capacity_{node_id}"] = int(st.session_state[widget_key])
+    for zone_id in st.session_state.get(origin_widget_key, []):
+        for node_id in scenario_destination_ids:
+            share_key = f"origin_pin_share_{zone_id}_{node_id}"
+            mode_key = f"{share_key}_mode"
+            mode = str(st.session_state.get(mode_key, "0%"))
+            if mode == "Custom…":
+                custom_key = f"{share_key}_widget"
+                share = int(st.session_state.get(custom_key, st.session_state.get(share_key, 0)))
+            else:
+                share = int(mode.removesuffix("%"))
+            st.session_state[share_key] = max(0, min(100, share))
+    share_totals = [
+        sum(int(st.session_state.get(f"origin_pin_share_{zone_id}_{node_id}", 0)) for node_id in scenario_destination_ids)
+        for zone_id in st.session_state.get(origin_widget_key, [])
+    ]
+    if int(next_step) == 4 and (
+        not st.session_state.get(origin_widget_key)
+        or not scenario_destination_ids
+        or not any(share_totals)
+        or any(total > 100 for total in share_totals)
+    ):
+        st.session_state["scenario_wizard_step"] = 3
+        st.session_state["wizard_validation_message"] = "Set at least one positive origin-to-pin share, keep each origin at 100% or below, and confirm the pins before continuing."
+    else:
+        st.session_state["scenario_wizard_step"] = int(next_step)
+        st.session_state.pop("wizard_validation_message", None)
+
+
+def commit_run_settings(next_step, start_simulation=False):
+    """Commit movement and road-capacity settings when the run step is submitted."""
+    route_widget_values = (
+        ("route_strategy_widget", "route_strategy"),
+        ("speed_scale_widget", "speed_scale"),
+        ("departure_delay_widget", "departure_delay"),
+        ("planning_window_widget", "planning_window"),
+        ("spread_groups_across_routes_widget", "spread_groups_across_routes"),
+        ("route_alternative_count_widget", "route_alternative_count"),
+        ("route_load_penalty_min_widget", "route_load_penalty_min"),
+        ("road_capacity_flow_rate_widget", "road_capacity_flow_rate"),
+        *((f"road_capacity_width_{capacity_class}_widget", f"road_capacity_width_{capacity_class}")
+          for capacity_class in ROAD_CAPACITY_CLASSES),
+        ("evacuation_movement_enabled_v2_widget", "evacuation_movement_enabled_v2"),
+    )
+    for widget_key, value_key in route_widget_values:
+        if widget_key in st.session_state:
+            st.session_state[value_key] = st.session_state[widget_key]
+    st.session_state["scenario_wizard_step"] = int(next_step)
+    if start_simulation:
+        st.session_state["start_simulation_after_refresh"] = True
+        st.session_state["evacuation_movement_enabled_v2"] = True
+        st.session_state["evacuation_movement_enabled_v2_widget"] = True
 
 
 def apply_map_search_selection():
@@ -819,6 +1034,67 @@ def apply_map_search_selection():
             st.session_state["map_extent"] = "Daet"
         else:
             st.session_state["map_extent"] = "Daet–Basud"
+
+
+@st.cache_data(ttl=24 * 60 * 60, show_spinner=False)
+def search_locality_with_nominatim(query: str):
+    """Resolve one explicitly submitted locality query, then cache its result for a day."""
+    global _nominatim_last_request
+    clean_query = " ".join(str(query).split())
+    if len(clean_query) < 3:
+        return []
+    base_url = os.environ.get("NOMINATIM_BASE_URL", "https://nominatim.openstreetmap.org").rstrip("/")
+    params = urlencode({
+        "q": f"{clean_query}, Daet, Camarines Norte, Philippines",
+        "format": "jsonv2",
+        "limit": 1,
+        "countrycodes": "ph",
+        "addressdetails": 1,
+        "viewbox": "122.80,14.25,123.15,13.85",
+        "bounded": 1,
+    })
+    request = Request(
+        f"{base_url}/search?{params}",
+        headers={
+            "User-Agent": "TsunamiEvacuationScenarioExplorer/1.0 (locality search)",
+            "Accept": "application/json",
+        },
+    )
+    with _nominatim_rate_lock:
+        delay = 1.0 - (time.monotonic() - _nominatim_last_request)
+        if delay > 0:
+            time.sleep(delay)
+        try:
+            with urlopen(request, timeout=6) as response:
+                results = json.loads(response.read().decode("utf-8"))
+        except (OSError, URLError, ValueError, TimeoutError):
+            return []
+        finally:
+            _nominatim_last_request = time.monotonic()
+    if not results:
+        return []
+    place = results[0]
+    return [{
+        "name": str(place.get("name") or place.get("display_name") or clean_query),
+        "display_name": str(place.get("display_name") or clean_query),
+        "lat": float(place["lat"]),
+        "lon": float(place["lon"]),
+    }]
+
+
+def lookup_map_search_area():
+    """Resolve a locality from a button callback before the search widget rerenders."""
+    query = str(st.session_state.get("map_search_query", "")).strip()
+    locality_results = search_locality_with_nominatim(query)
+    if locality_results:
+        st.session_state["map_search_related_query"] = query.casefold()
+        st.session_state["map_search_related_area"] = locality_results[0]
+        st.session_state["map_search_selected"] = None
+        st.session_state.pop("map_search_lookup_error", None)
+    else:
+        st.session_state["map_search_lookup_error"] = (
+            "That area could not be located in the project area. Try a longer name or select a point manually."
+        )
 
 
 @st.cache_resource(show_spinner=False)
@@ -849,13 +1125,20 @@ def load_map_search_catalog(base_dir: str, graph_revision: tuple[int, int], _map
         if not valid_nodes:
             continue
         subset = nodes.loc[valid_nodes]
+        representative_lat = float(subset["lat"].mean())
+        representative_lon = float(subset["lon"].mean())
+        representative_road_node, representative_offset_m = nearest_road_node_for_pin(
+            representative_lon, representative_lat, subset
+        )
         catalog.append({
             "label": f"Road · {name} ({road_type})",
             "search_text": f"{name} {road_type} road street",
             "kind": "Road",
             "name": name,
-            "lat": float(subset["lat"].mean()),
-            "lon": float(subset["lon"].mean()),
+            "lat": representative_lat,
+            "lon": representative_lon,
+            "road_node_id": representative_road_node,
+            "snap_distance_m": representative_offset_m,
         })
 
     for feature in read_gpkg_features(base / "data" / "raw" / "osm_daet_buildings.gpkg"):
@@ -916,12 +1199,10 @@ def remember_map_point_selection():
                 st.session_state["candidate_destination_node_id"] = str(custom[1])
                 st.session_state.pop("candidate_destination_pin_detail", None)
                 st.session_state["pick_destination_on_map"] = False
-                st.session_state["map_controls_open"] = False
                 return
             if custom[0] == "CANDIDATE_ORIGIN_NODE":
                 st.session_state["pending_origin_node_id"] = str(custom[1])
                 st.session_state["pick_destination_on_map"] = False
-                st.session_state["map_controls_open"] = False
                 return
 
 
@@ -1050,7 +1331,7 @@ try:
         axis=1,
     )
 except Exception as exc:
-    scenario_status.update(label="Scenario preparation failed", state="error")
+    scenario_loading_placeholder.empty()
     st.error(f"Could not prepare the synthetic origin zones: {exc}")
     st.stop()
 
@@ -1084,6 +1365,7 @@ path_options_signature = (
     graph_revision,
     active_extent if route_strategy == "Avoid mapped inundation first" else None,
     route_strategy, float(speed_scale), bool(spread_groups_across_routes),
+    int(route_alternative_count),
     tuple((str(origin["zone_id"]), str(origin["road_node_id"])) for origin in active_path_origins),
     tuple(destination_node_ids),
 )
@@ -1095,7 +1377,7 @@ else:
         destination_path_options = compute_destination_path_options(
             routing_graph, active_path_origins, destination_node_ids,
             route_component_for_node, route_strategy, spread_groups_across_routes,
-            hazard_edge_exposure, exposure_priority, float(speed_scale),
+            hazard_edge_exposure, exposure_priority, float(speed_scale), route_alternative_count,
         )
     st.session_state["destination_path_options_cache"] = (
         path_options_signature, destination_path_options
@@ -1105,10 +1387,51 @@ route_assignments = []
 group_route_assignments = []
 assigned_people_by_road_edge = {}
 assigned_groups_by_road_edge = {}
+road_edge_next_service_minute = {}
+road_edge_queue_max_min = {}
+road_edge_capacity_people_per_min = {}
 unassigned_by_origin = {}
 route_summary = {}
 origin_assignment_totals = {}
 origin_assignment_by_pin = {}
+
+def assumed_edge_capacity_people_per_min(start_node, end_node):
+    """Return scenario capacity from an editable effective-width assumption."""
+    edge = routing_graph[start_node][end_node]
+    highway = str(edge.get("highway", "")).strip().lower()
+    capacity_class = next(
+        (key for key, details in ROAD_CAPACITY_CLASSES.items() if highway in details["highways"]),
+        "local",
+    )
+    effective_width_m = float(road_capacity_widths[capacity_class])
+    return max(effective_width_m * road_capacity_flow_rate, 0.1)
+
+
+def estimate_group_path_timing(path_nodes, group_size, departure_minute, *, reserve=False):
+    """Queue groups FIFO at shared road-segment capacity, then add walk time."""
+    current_minute = float(departure_minute)
+    total_queue_min = 0.0
+    edge_updates = []
+    for start_node, end_node in zip(path_nodes, path_nodes[1:]):
+        edge_key = frozenset((start_node, end_node))
+        capacity = assumed_edge_capacity_people_per_min(start_node, end_node)
+        service_start = max(current_minute, road_edge_next_service_minute.get(edge_key, current_minute))
+        queue_min = max(service_start - current_minute, 0.0)
+        service_min = float(group_size) / capacity
+        edge = routing_graph[start_node][end_node]
+        walk_min = float(edge.get("length_m", 0.0)) / (1.15 * 60.0 * float(speed_scale))
+        service_end = service_start + service_min
+        current_minute = service_end + walk_min
+        total_queue_min += queue_min
+        edge_updates.append((edge_key, service_end, queue_min, capacity))
+    if reserve:
+        for edge_key, service_end, queue_min, capacity in edge_updates:
+            road_edge_next_service_minute[edge_key] = service_end
+            road_edge_queue_max_min[edge_key] = max(road_edge_queue_max_min.get(edge_key, 0.0), queue_min)
+            road_edge_capacity_people_per_min[edge_key] = capacity
+    return max(current_minute - float(departure_minute), 0.0), total_queue_min
+
+
 for group in synthetic_groups.sort_values(["departure_min", "group_id"]).to_dict("records"):
     zone_id = str(group["zone_id"])
     options = destination_path_options.get(zone_id, [])
@@ -1154,6 +1477,8 @@ for group in synthetic_groups.sort_values(["departure_min", "group_id"]).to_dict
         unassigned_by_origin[zone_id][reason] += group_size
         unassigned_by_origin[zone_id]["groups"] += 1
         continue
+    group_departure_min = float(group["departure_min"]) + float(departure_delay)
+
     def route_choice_score(item):
         path_time, _, _, path_nodes, path_exposure_m = item
         edge_keys = [frozenset((start, end)) for start, end in zip(path_nodes, path_nodes[1:])]
@@ -1161,7 +1486,10 @@ for group in synthetic_groups.sort_values(["departure_min", "group_id"]).to_dict
             sum(assigned_people_by_road_edge.get(edge_key, 0) for edge_key in edge_keys) / len(edge_keys)
             if edge_keys else 0
         )
-        crowding_score = (
+        capacity_travel_min, capacity_queue_min = estimate_group_path_timing(
+            path_nodes, group_size, group_departure_min
+        )
+        route_spread_score = (
             route_load_penalty_min * average_prior_people / 100.0
             if spread_groups_across_routes else 0.0
         )
@@ -1169,7 +1497,8 @@ for group in synthetic_groups.sort_values(["departure_min", "group_id"]).to_dict
         return (
             origin_total * int(shares[item[2]]) / 100.0 - origin_assignment_by_pin[zone_id].get(item[2], 0),
             hazard_score,
-            -(path_time + crowding_score),
+            -(capacity_travel_min + route_spread_score),
+            -capacity_queue_min,
             -path_time,
         )
 
@@ -1184,17 +1513,17 @@ for group in synthetic_groups.sort_values(["departure_min", "group_id"]).to_dict
         road_edge_key = frozenset((start, end))
         assigned_people_by_road_edge[road_edge_key] = assigned_people_by_road_edge.get(road_edge_key, 0) + group_size
         assigned_groups_by_road_edge[road_edge_key] = assigned_groups_by_road_edge.get(road_edge_key, 0) + 1
-    group_departure_min = float(group["departure_min"]) + float(departure_delay)
-    group_travel_min = sum(
-        float(routing_graph[start][end].get("free_flow_min", 0.0))
-        for start, end in zip(path_nodes, path_nodes[1:])
-    ) / float(speed_scale)
+    group_travel_min, group_queue_min = estimate_group_path_timing(
+        path_nodes, group_size, group_departure_min, reserve=True
+    )
     group_route_assignments.append({
         "group_id": str(group["group_id"]),
+        "zone_id": zone_id,
         "origin": str(group["zone"]),
         "group_size": group_size,
         "departure_min": group_departure_min,
         "travel_min": group_travel_min,
+        "queue_min": group_queue_min,
         "arrival_min": group_departure_min + group_travel_min,
         "destination_node_id": destination_node_id,
         "nodes": path_nodes,
@@ -1207,6 +1536,7 @@ for group in synthetic_groups.sort_values(["departure_min", "group_id"]).to_dict
         "destination_node_id": destination_node_id,
         "nodes": path_nodes,
         "time_min": path_time,
+        "queue_min": group_queue_min,
         "length_m": path_length,
         "mapped_exposure_m": path_exposure_m,
         "people": 0,
@@ -1214,6 +1544,8 @@ for group in synthetic_groups.sort_values(["departure_min", "group_id"]).to_dict
     })
     route_summary[assignment_key]["people"] += group_size
     route_summary[assignment_key]["groups"] += 1
+    route_summary[assignment_key]["time_min"] = max(route_summary[assignment_key]["time_min"], group_travel_min)
+    route_summary[assignment_key]["queue_min"] = max(route_summary[assignment_key]["queue_min"], group_queue_min)
 
 for assignment in route_summary.values():
     path_nodes = assignment["nodes"]
@@ -1230,6 +1562,123 @@ for assignment in route_summary.values():
     ))
     route_assignments.append(assignment)
 
+
+def simulate_counterfactual_route(zone_id, destination_node_id, alternate_nodes):
+    """Re-run assigned groups with one origin-to-pin flow forced onto a candidate path."""
+    edge_next_service = {}
+    target_arrivals = []
+    target_max_queue = 0.0
+    target_people = 0
+    target_groups = 0
+    for group in sorted(group_route_assignments, key=lambda row: (row["departure_min"], row["group_id"])):
+        is_target = (
+            str(group["zone_id"]) == str(zone_id)
+            and str(group["destination_node_id"]) == str(destination_node_id)
+        )
+        path_nodes = alternate_nodes if is_target else group["nodes"]
+        current_minute = float(group["departure_min"])
+        group_queue = 0.0
+        for start_node, end_node in zip(path_nodes, path_nodes[1:]):
+            edge_key = frozenset((start_node, end_node))
+            capacity = assumed_edge_capacity_people_per_min(start_node, end_node)
+            service_start = max(current_minute, edge_next_service.get(edge_key, current_minute))
+            queue_min = max(service_start - current_minute, 0.0)
+            service_min = int(group["group_size"]) / capacity
+            edge = routing_graph[start_node][end_node]
+            walk_min = float(edge.get("length_m", 0.0)) / (1.15 * 60.0 * float(speed_scale))
+            service_end = service_start + service_min
+            current_minute = service_end + walk_min
+            group_queue += queue_min
+            edge_next_service[edge_key] = service_end
+        if is_target:
+            target_people += int(group["group_size"])
+            target_groups += 1
+            target_arrivals.append(current_minute)
+            target_max_queue = max(target_max_queue, group_queue)
+    return {
+        "people": target_people,
+        "groups": target_groups,
+        "last_arrival_min": max(target_arrivals, default=None),
+        "max_queue_min": target_max_queue,
+    }
+
+
+route_comparison_cache_key = (scenario_signature, graph_revision, int(route_alternative_count))
+cached_route_comparison = st.session_state.get("alternate_route_comparison_cache")
+if cached_route_comparison and cached_route_comparison[0] == route_comparison_cache_key:
+    route_comparison_rows = cached_route_comparison[1]
+else:
+    route_comparison_rows = []
+    selected_flow_by_path = {}
+    for assignment in route_assignments:
+        selected_key = (
+            str(assignment["zone_id"]), str(assignment["destination_node_id"]), tuple(assignment["nodes"])
+        )
+        selected_flow_by_path[selected_key] = {
+            "people": int(assignment["people"]), "groups": int(assignment["groups"])
+        }
+    assigned_pairs = sorted({
+        (str(group["zone_id"]), str(group["destination_node_id"]))
+        for group in group_route_assignments
+    })
+    for zone_id, destination_node_id in assigned_pairs:
+        candidates = [
+            option for option in destination_path_options.get(zone_id, [])
+            if str(option[2]) == destination_node_id
+        ][:max(1, int(route_alternative_count))]
+        pair_rows = []
+        current_pair_last_arrival = max(
+            (
+                float(group["arrival_min"])
+                for group in group_route_assignments
+                if str(group["zone_id"]) == zone_id
+                and str(group["destination_node_id"]) == destination_node_id
+            ),
+            default=None,
+        )
+        for candidate_index, option in enumerate(candidates, start=1):
+            free_flow_min, length_m, _, nodes, _ = option
+            estimate = simulate_counterfactual_route(zone_id, destination_node_id, nodes)
+            route_key = (zone_id, destination_node_id, tuple(nodes))
+            selected_flow = selected_flow_by_path.get(route_key, {"people": 0, "groups": 0})
+            road_names = list(dict.fromkeys(
+                str(routing_graph[a][b].get("name", "")).strip()
+                for a, b in zip(nodes, nodes[1:])
+                if str(routing_graph[a][b].get("name", "")).strip()
+                and str(routing_graph[a][b].get("name", "")).strip().lower() != "nan"
+            ))
+            pair_rows.append({
+                "Origin area": next((str(group["origin"]) for group in group_route_assignments if str(group["zone_id"]) == zone_id), zone_id),
+                "Pin": destination_node_ids.index(destination_node_id) + 1,
+                "Candidate route": candidate_index,
+                "Roads on candidate": "; ".join(road_names[:5]) or "Unnamed mapped roads/paths",
+                "Length (km)": round(float(length_m) / 1000, 2),
+                "Free-flow time (min)": round(float(free_flow_min), 1),
+                "Projected last arrival (min)": round(float(estimate["last_arrival_min"]), 1) if estimate["last_arrival_min"] is not None else None,
+                "Difference vs current plan (min)": (
+                    round(float(estimate["last_arrival_min"]) - current_pair_last_arrival, 1)
+                    if estimate["last_arrival_min"] is not None and current_pair_last_arrival is not None else None
+                ),
+                "Maximum modeled queue (min)": round(float(estimate["max_queue_min"]), 1),
+                "Currently assigned people": int(selected_flow["people"]),
+                "Currently assigned groups": int(selected_flow["groups"]),
+                "Path nodes": tuple(nodes),
+            })
+        fastest_estimate = min(
+            (row["Projected last arrival (min)"] for row in pair_rows if row["Projected last arrival (min)"] is not None),
+            default=None,
+        )
+        for row in pair_rows:
+            row["Difference vs fastest (min)"] = (
+                round(float(row["Projected last arrival (min)"]) - float(fastest_estimate), 1)
+                if fastest_estimate is not None and row["Projected last arrival (min)"] is not None else None
+            )
+            row["Currently used"] = "Yes" if row["Currently assigned groups"] else "No"
+            route_comparison_rows.append(row)
+    st.session_state["alternate_route_comparison_cache"] = (
+        route_comparison_cache_key, route_comparison_rows
+    )
+
 road_usage_by_way = {}
 for edge_key, people_on_segment in assigned_people_by_road_edge.items():
     start_node, end_node = tuple(edge_key)
@@ -1241,9 +1690,18 @@ for edge_key, people_on_segment in assigned_people_by_road_edge.items():
         "OSM road type": str(attributes.get("highway", "unknown")),
         "Mapped length (km)": 0.0,
         "Mapped segments": 0,
+        "Assumed capacity (people/min)": road_edge_capacity_people_per_min.get(edge_key, 0.0),
+        "Maximum modeled queue (min)": 0.0,
         "People assigned through busiest segment (full run)": 0,
         "Groups using busiest segment (full run)": 0,
     })
+    row["Assumed capacity (people/min)"] = min(
+        float(row["Assumed capacity (people/min)"]),
+        road_edge_capacity_people_per_min.get(edge_key, float(row["Assumed capacity (people/min)"])),
+    )
+    row["Maximum modeled queue (min)"] = max(
+        float(row["Maximum modeled queue (min)" ]), road_edge_queue_max_min.get(edge_key, 0.0)
+    )
     row["Mapped length (km)"] += float(attributes.get("length_m", 0.0)) / 1000.0
     row["Mapped segments"] += 1
     row["People assigned through busiest segment (full run)"] = max(
@@ -1469,11 +1927,54 @@ with map_col:
         st.session_state.setdefault("pick_destination_on_map", False)
         st.session_state.setdefault("map_controls_open", False)
         map_search_query = str(st.session_state.get("map_search_query", ""))
-        search_matches = [
+        local_search_matches = [
             item for item in map_search_catalog
             if len(map_search_query.strip()) >= 2
             and map_search_query.strip().casefold() in item["search_text"].casefold()
-        ][:100]
+        ]
+        search_matches = local_search_matches[:100]
+        map_search_catalog = list(map_search_catalog)
+        related_feature_count = 0
+        related_query = str(st.session_state.get("map_search_related_query", "")).strip().casefold()
+        related_area = st.session_state.get("map_search_related_area")
+        if (
+            related_area
+            and len(map_search_query.strip()) >= 2
+            and related_query == map_search_query.strip().casefold()
+        ):
+            area_lat = float(related_area["lat"])
+            area_lon = float(related_area["lon"])
+            latitude_scale = 111_320.0
+            longitude_scale = latitude_scale * math.cos(math.radians(area_lat))
+            nearby_features = []
+            for item in map_search_catalog:
+                if item.get("kind") not in {"Road", "Building/place"}:
+                    continue
+                distance_m = math.hypot(
+                    (float(item["lon"]) - area_lon) * longitude_scale,
+                    (float(item["lat"]) - area_lat) * latitude_scale,
+                )
+                if distance_m <= 750:
+                    nearby_features.append((distance_m, item))
+            nearby_features.sort(key=lambda pair: pair[0])
+            area_item = {
+                "label": f"Area · {related_area['display_name']}",
+                "search_text": map_search_query,
+                "kind": "Named area",
+                "name": str(related_area["name"]),
+                "lat": area_lat,
+                "lon": area_lon,
+            }
+            related_items = [{
+                **item,
+                "label": f"Near {related_area['name']} · {item['label']} · {distance_m:.0f} m",
+                "search_text": f"{map_search_query} {item['search_text']}",
+                "nearby_distance_m": distance_m,
+            } for distance_m, item in nearby_features[:60]]
+            related_feature_count = len(related_items)
+            map_search_catalog.extend([area_item, *related_items])
+            search_matches.extend([area_item, *related_items])
+            search_matches = search_matches[:100]
         search_labels = [item["label"] for item in search_matches]
         search_selection = st.session_state.get("map_search_selected")
         if search_selection not in search_labels:
@@ -1544,7 +2045,8 @@ with map_col:
                         f"Candidate route · {assignment['origin']} → Pin {pin_index}<br>"
                         f"Scenario people assigned to this path: {int(assignment['people']):,}<br>"
                         f"Synthetic groups on this path: {int(assignment['groups']):,}<br>"
-                        f"Estimated walk time: {assignment['time_min']:.1f} min<br>"
+                        f"Estimated walk + queue time: {assignment['time_min']:.1f} min<br>"
+                        f"Maximum estimated queue: {assignment['queue_min']:.1f} min<br>"
                         f"Estimated mapped inundation exposure: {assignment['mapped_exposure_m']:.0f} m"
                         "<br>Screening estimate · not confirmed safe<extra></extra>"
                     ),
@@ -1784,7 +2286,7 @@ with map_col:
                 ])
             if animate_evacuation_groups and animated_group_count:
                 legend_items.append(
-                    '<span class="map-legend-item"><i class="map-legend-dot" style="background:linear-gradient(90deg,#9B4DFF,#FF4F00,#00B8F0,#FF1744,#00C853,#FFD600)"></i>Moving synthetic group · color identifies receiving pin</span>'
+                    '<span class="map-legend-item"><i class="map-legend-dot" style="background:#FDE047;border:3px solid #fff;box-shadow:0 0 0 1px #475569"></i>Moving synthetic group · yellow marker with white halo</span>'
                 )
             with st.expander("Map legend", expanded=False):
                 st.markdown('<div class="map-legend">' + ''.join(legend_items) + '</div>', unsafe_allow_html=True)
@@ -1794,7 +2296,7 @@ with map_col:
                 st.caption(
                     f"Evacuation movement preview · {animated_group_count:,} of {len(synthetic_groups):,} generated groups have assigned paths. "
                     "Dots start at representative origin road nodes; size represents group size and color matches the receiving pin. "
-                    "Playback time is an assumed free-flow estimate. The route-spreading option favors alternate paths as shared segments accumulate assigned groups, but it does not model actual queues, road capacity, household locations, road safety, or tsunami arrival. Unassigned groups do not move."
+                    "Playback includes simplified queue delays using Step 4's editable road-capacity assumptions. It does not model household locations, crossing delays, opposing pedestrian flows, verified road safety, or tsunami arrival. Unassigned groups do not move."
                 )
             elif not st.session_state.get("simulation_started", False):
                 st.caption("Route estimates are prepared. Continue to Step 4 in Map controls and press **Start simulation** to enable group-movement playback.")
@@ -1803,10 +2305,9 @@ with map_col:
                 f"OSM © OpenStreetMap contributors · pan/zoom enabled · raw graph screen: {shared_component_zones}/{len(zone_summary)} "
                 f"origin candidates share a geometry component. A plotted shortest-distance path uses a uniform assumed walking speed and unreviewed graph geometry; it is not a safe-route recommendation."
             )
-            scenario_status.update(label="Scenario and map ready", state="complete", expanded=False)
-            scenario_status.empty()
+            scenario_loading_placeholder.empty()
         except Exception as exc:
-            scenario_status.update(label="Map rendering failed", state="error")
+            scenario_loading_placeholder.empty()
             st.error(f"Could not load the geographic map layers: {exc}")
 
         dock_key = "map_controls_dock_open" if st.session_state.get("map_controls_open", False) else "map_controls_dock_closed"
@@ -1829,25 +2330,6 @@ with map_col:
                 st.rerun()
             with st.container(key="map_controls_body"):
                 with st.expander("Map search and display", expanded=False):
-                    search_cols = st.columns([2.1, 3.9])
-                    search_cols[0].text_input(
-                        "Find a building, road, or street",
-                        key="map_search_query",
-                        placeholder="Type at least 2 characters",
-                        on_change=clear_map_search_selection,
-                    )
-                    search_cols[1].selectbox(
-                        "Search results",
-                        options=search_labels,
-                        index=None,
-                        placeholder="Choose a matching map feature",
-                        key="map_search_selected",
-                        disabled=not search_matches,
-                        on_change=apply_map_search_selection,
-                        help="Type at least two characters, then choose a matching named OpenStreetMap feature. Unnamed buildings and roads are not searchable.",
-                    )
-                    if len(map_search_query.strip()) >= 2 and not search_matches:
-                        search_cols[1].caption("No named map features match that text in the included data.")
                     control_cols = st.columns([2.0, 4.0])
                     control_cols[0].radio("Map area", ["Gubat", "Daet", "Daet–Basud"], horizontal=True, key="map_extent")
                     with control_cols[1].expander("Map layers", expanded=False):
@@ -1861,12 +2343,63 @@ with map_col:
                 if step == 1:
                     st.selectbox("Point to add", ["Receiving pin", "Origin area"], key="map_point_type")
                     if map_selection_mode == "Receiving pin":
+                        search_cols = st.columns([2.1, 3.9])
+                        search_cols[0].text_input(
+                            "Find a building, road, or street",
+                            key="map_search_query",
+                            placeholder="Type a building or street name",
+                            on_change=clear_map_search_selection,
+                        )
+                        search_cols[1].selectbox(
+                            "Search results",
+                            options=search_labels,
+                            index=None,
+                            placeholder="Choose a building, road, or area",
+                            key="map_search_selected",
+                            disabled=not search_matches,
+                            on_change=apply_map_search_selection,
+                            help="Search local named features first. If an area name is not indexed, use the one-time area lookup to list nearby local roads and buildings.",
+                        )
+                        has_local_feature_match = any(
+                            item.get("kind") in {"Road", "Building/place"}
+                            for item in local_search_matches
+                        )
+                        has_related_area = bool(
+                            related_area
+                            and related_query == map_search_query.strip().casefold()
+                        )
+                        if len(map_search_query.strip()) >= 3 and not has_local_feature_match and not has_related_area:
+                            search_cols[1].caption("No local road or building name matches. Search the area name to find nearby map features.")
+                            st.button(
+                                "Find this area and list nearby roads/buildings",
+                                key="search_locality_for_map_features",
+                                on_click=lookup_map_search_area,
+                            )
+                            if st.session_state.get("map_search_lookup_error"):
+                                st.warning(st.session_state["map_search_lookup_error"])
+                            st.caption(
+                                "Area lookup: OpenStreetMap Nominatim · results are cached for 24 hours · "
+                                "© OpenStreetMap contributors · [usage policy](https://operations.osmfoundation.org/policies/nominatim/)."
+                            )
+                        elif has_related_area:
+                            st.caption(
+                                f"Showing {related_feature_count} nearby named roads/buildings within 750 m of "
+                                f"{related_area['display_name']}. Review the map before adding a pin."
+                            )
+                            st.caption(
+                                "Area lookup: © OpenStreetMap contributors · "
+                                "[usage policy](https://operations.osmfoundation.org/policies/nominatim/)."
+                            )
                         staged_building = st.session_state.get("candidate_destination_pin_detail")
                         if staged_destination:
                             stage_name = staged_building.get("name", "Building/place") if staged_building else "Road node"
                             st.success(f"Selected receiving location: {stage_name} · route endpoint {staged_destination}")
                             if staged_building:
-                                st.caption(f"Straight-line snap offset: {float(staged_building.get('snap_distance_m', 0)):.1f} m. This does not verify a building entrance or walkable connection.")
+                                feature_kind = str(staged_building.get("kind", "Building/place")).lower()
+                                st.caption(
+                                    f"Nearest road-graph node is {float(staged_building.get('snap_distance_m', 0)):.1f} m from this {feature_kind}. "
+                                    "The map match does not verify an entrance or walkable access."
+                                )
                                 if float(staged_building.get("snap_distance_m", 0)) > 100:
                                     st.warning("The nearest mapped road node is over 100 m away. Review this location before using it in a scenario.")
                             if st.button("Confirm", key="confirm_candidate_destination", type="primary"):
@@ -1883,29 +2416,35 @@ with map_col:
                                     st.session_state.pop("candidate_destination_node_id", None)
                                     st.session_state.pop("candidate_destination_pin_detail", None)
                                     st.rerun()
-                        elif selected_map_search and selected_map_search.get("kind") == "Building/place":
-                            st.caption(f"Selected building/place: {selected_map_search['name']}")
-                            building_snap_node, building_snap_distance = nearest_road_node_for_pin(
-                                selected_map_search["lon"], selected_map_search["lat"], map_data["road_nodes"]
-                            )
-                            st.caption(f"Nearest road graph node: {building_snap_node} · {building_snap_distance:.1f} m straight-line offset")
-                            if st.button("Add Receiving Pin", key="start_building_receiving_pin", type="primary"):
+                        elif selected_map_search and selected_map_search.get("kind") in {"Building/place", "Road"}:
+                            feature_kind = str(selected_map_search["kind"])
+                            st.caption(f"Selected {feature_kind.lower()}: {selected_map_search['name']}")
+                            if feature_kind == "Road":
+                                building_snap_node = str(selected_map_search["road_node_id"])
+                                building_snap_distance = float(selected_map_search["snap_distance_m"])
+                            else:
+                                building_snap_node, building_snap_distance = nearest_road_node_for_pin(
+                                    selected_map_search["lon"], selected_map_search["lat"], map_data["road_nodes"]
+                                )
+                            st.caption(f"Nearest road-graph node: {building_snap_distance:.1f} m away. Confirm the map match before using it.")
+                            if st.button("Add Receiving Pin", key="start_named_feature_receiving_pin", type="primary"):
                                 st.session_state["candidate_destination_node_id"] = building_snap_node
                                 st.session_state["candidate_destination_pin_detail"] = {
                                     "name": str(selected_map_search["name"]),
+                                    "kind": feature_kind,
                                     "lon": float(selected_map_search["lon"]),
                                     "lat": float(selected_map_search["lat"]),
                                     "snap_distance_m": float(building_snap_distance),
                                 }
                                 st.session_state["pick_destination_on_map"] = False
-                                st.session_state["map_controls_open"] = False
                                 st.rerun()
                         else:
+                            if selected_map_search and selected_map_search.get("kind") == "Named area":
+                                st.info("Named-area results help locate the map. Search for a building or road to add a receiving pin, or use manual road-node selection.")
                             if st.button("Add Receiving Pin", key="start_receiving_pin_selection", type="primary"):
                                 st.session_state["pick_destination_on_map"] = True
-                                st.session_state["map_controls_open"] = False
                                 st.rerun()
-                            st.caption("After clicking Add Receiving Pin, select a teal road node on the map. Reopen the dock and press Confirm.")
+                            st.caption("After clicking Add Receiving Pin, select a teal road node on the map. Your selection will appear here for confirmation.")
                         st.caption(f"Receiving pins added: {len(scenario_destination_ids)}")
                     else:
                         pending_node = st.session_state.get("pending_origin_node_id")
@@ -1926,9 +2465,8 @@ with map_col:
                         else:
                             if st.button("Add Origin Area", key="start_origin_area_selection", type="primary"):
                                 st.session_state["pick_destination_on_map"] = True
-                                st.session_state["map_controls_open"] = False
                                 st.rerun()
-                            st.caption("After clicking Add Origin Area, select a teal road node on the map. Reopen the dock, name the area, and press Confirm.")
+                            st.caption("After clicking Add Origin Area, select a teal road node on the map. Your selection will appear here so you can name and confirm it.")
                     pin_cols = st.columns(2)
                     pin_cols[0].caption("Pins and origins are user-selected scenario inputs, not verified safe or available sites.")
                     if pin_cols[1].button("Clear receiving pins", key="clear_candidate_destinations"):
@@ -1940,108 +2478,118 @@ with map_col:
                         st.session_state["scenario_wizard_step"] = 2
                         st.rerun()
                 elif step == 2:
-                    st.multiselect(
-                        "1 · Select origin areas", options=all_origin_ids, key=origin_widget_key,
-                        format_func=lambda zone_id: origin_labels.get(str(zone_id), str(zone_id)),
-                        help="Choose every named area that contributes people to this run.",
-                    )
-                    st.number_input(
-                        "Maximum people in this run", min_value=1, max_value=100_000, step=100,
-                        key="scenario_people_limit_widget",
-                        on_change=persist_scenario_widget_value,
-                        args=("scenario_people_limit_widget", scenario_people_limit_key),
-                        help="This is the run-wide cap. Per-area counts below cannot exceed it in total.",
-                    )
-                    st.caption("Set the assumed people for each selected area. The available verified aggregate is Gubat only; counts for other areas are scenario assumptions.")
-                    for zone_id in selected_origin_ids:
-                        people_key = f"origin_people_cap_{zone_id}"
-                        people_widget_key = f"origin_people_cap_widget_{zone_id}"
-                        st.session_state[people_widget_key] = int(st.session_state.get(people_key, 0))
-                        st.number_input(
-                            f"People · {origin_labels.get(zone_id, zone_id)}", min_value=0,
-                            max_value=int(scenario_people_limit), step=50, key=people_widget_key,
-                            on_change=persist_scenario_widget_value,
-                            args=(people_widget_key, people_key),
+                    st.caption("Set the population and group assumptions here. Changes are applied only when you press Apply or Next.")
+                    if st.session_state.get("wizard_validation_message"):
+                        st.warning(st.session_state["wizard_validation_message"])
+                    with st.form("people_and_origins_form"):
+                        st.multiselect(
+                            "1 · Select origin areas", options=all_origin_ids, key=origin_widget_key,
+                            format_func=lambda zone_id: origin_labels.get(str(zone_id), str(zone_id)),
+                            help="Choose every named area that contributes people to this run.",
                         )
-                    assumption_cols = st.columns(3)
-                    for widget_key, value_key in (
-                        ("small_party_share_pct_widget", "small_party_share_pct"),
-                        ("departure_window_min_widget", "departure_window_min"),
-                        ("random_seed_widget", "random_seed"),
-                    ):
-                        st.session_state[widget_key] = st.session_state[value_key]
-                    assumption_cols[0].slider(
-                        "Small-party share (%)", 0, 50, key="small_party_share_pct_widget",
-                        on_change=persist_scenario_widget_value,
-                        args=("small_party_share_pct_widget", "small_party_share_pct"),
-                    )
-                    assumption_cols[1].slider(
-                        "Random departure window (min)", 0, 60, key="departure_window_min_widget",
-                        on_change=persist_scenario_widget_value,
-                        args=("departure_window_min_widget", "departure_window_min"),
-                    )
-                    assumption_cols[2].number_input(
-                        "Repeatable random seed", min_value=0, max_value=999_999,
-                        key="random_seed_widget", on_change=persist_scenario_widget_value,
-                        args=("random_seed_widget", "random_seed"),
-                    )
-                    step_cols = st.columns(2)
-                    if step_cols[0].button("← Back to map pins", key="wizard_back_people"):
-                        st.session_state["scenario_wizard_step"] = 1
-                        st.rerun()
-                    if step_cols[1].button("Next: allocation and limits →", key="wizard_next_people", type="primary", disabled=not active_scenario_origins):
-                        st.session_state["scenario_wizard_step"] = 3
-                        st.rerun()
+                        st.selectbox(
+                            "Population reference · 2024 CBMS",
+                            options=population_reference_options,
+                            key=population_reference_widget_key,
+                            format_func=lambda area_id: (
+                                "Custom amount · edit the run cap below" if area_id == "CUSTOM"
+                                else f"{population_reference_labels.get(area_id, area_id)} · {population_reference_totals.get(area_id, 0):,}"
+                            ),
+                            help="Choose a barangay total or whole Daet. The preset is applied when you press Apply or Next.",
+                        )
+                        st.number_input(
+                            "Maximum people in this run", min_value=1, max_value=MAX_SCENARIO_PEOPLE, step=100,
+                            key="scenario_people_limit_widget",
+                            help="This is the run-wide cap. Edit it directly to use a custom population amount.",
+                        )
+                        selected_population_reference = str(st.session_state.get(population_reference_widget_key, "GUBAT"))
+                        if selected_population_reference == "DAET_TOTAL":
+                            st.caption("The whole-Daet total is split across selected origins as a starting assumption. It does not create household locations.")
+                        elif selected_population_reference not in {"GUBAT", "CUSTOM"}:
+                            selected_population_name = population_reference_labels.get(selected_population_reference, selected_population_reference)
+                            st.caption(f"The {selected_population_name} total is split across selected origins as a starting assumption.")
+                        elif selected_population_reference == "GUBAT":
+                            st.caption("The Gubat total is the default population reference. Per-area amounts remain editable after applying the origin selection.")
+                        else:
+                            st.caption("Custom run cap. Per-area amounts should sum to the population you intend to model.")
+                        for zone_id in selected_origin_ids:
+                            people_key = f"origin_people_cap_{zone_id}"
+                            people_widget_key = f"origin_people_cap_widget_{zone_id}"
+                            st.session_state[people_widget_key] = int(st.session_state.get(people_key, 0))
+                            st.number_input(
+                                f"People · {origin_labels.get(zone_id, zone_id)}", min_value=0,
+                                max_value=int(scenario_people_limit), step=50, key=people_widget_key,
+                            )
+                        assumption_cols = st.columns(3)
+                        for widget_key, value_key in (
+                            ("small_party_share_pct_widget", "small_party_share_pct"),
+                            ("departure_window_min_widget", "departure_window_min"),
+                            ("random_seed_widget", "random_seed"),
+                        ):
+                            st.session_state[widget_key] = st.session_state[value_key]
+                        assumption_cols[0].slider("Small-party share (%)", 0, 50, key="small_party_share_pct_widget")
+                        assumption_cols[1].slider("Random departure window (min)", 0, 60, key="departure_window_min_widget")
+                        assumption_cols[2].number_input("Repeatable random seed", min_value=0, max_value=999_999, key="random_seed_widget")
+                        step_cols = st.columns(3)
+                        step_cols[0].form_submit_button(
+                            "← Back to map pins", on_click=commit_people_step, args=(1,),
+                        )
+                        step_cols[1].form_submit_button(
+                            "Apply origins and population", on_click=commit_people_step, args=(2,),
+                        )
+                        step_cols[2].form_submit_button(
+                            "Next: allocation and limits →", type="primary", on_click=commit_people_step, args=(3,),
+                        )
                 elif step == 3:
-                    st.caption("For each origin, choose what share goes to each receiving pin. Each pin also needs a maximum headcount.")
-                    for pin_index, node_id in enumerate(scenario_destination_ids, start=1):
-                        capacity_key = f"receiving_capacity_{node_id}"
-                        capacity_widget_key = f"receiving_capacity_widget_{node_id}"
-                        capacity_value = max(0, min(
-                            int(st.session_state.get(capacity_key, 0)), int(scenario_people_limit)
-                        ))
-                        st.session_state[capacity_key] = capacity_value
-                        st.session_state[capacity_widget_key] = capacity_value
-                        st.number_input(
-                            f"Pin {pin_index} · maximum evacuees",
-                            min_value=0, max_value=int(scenario_people_limit), step=50,
-                            key=capacity_widget_key,
-                            on_change=persist_scenario_widget_value,
-                            args=(capacity_widget_key, capacity_key),
-                        )
-                    for zone_id in selected_origin_ids:
-                        st.markdown(f"**{origin_labels.get(zone_id, zone_id)}** · {origin_people_caps.get(zone_id, 0):,} people")
-                        share_cols = st.columns(max(len(scenario_destination_ids), 1))
+                    st.caption("Set a maximum for each receiving pin and divide each origin’s people among the pins. Apply or continue to save these values.")
+                    if st.session_state.get("wizard_validation_message"):
+                        st.warning(st.session_state["wizard_validation_message"])
+                    with st.form("allocation_and_limits_form"):
                         for pin_index, node_id in enumerate(scenario_destination_ids, start=1):
-                            share_key = f"origin_pin_share_{zone_id}_{node_id}"
-                            mode_key = f"{share_key}_mode"
-                            current_share = int(st.session_state.get(share_key, 0))
-                            default_mode = (
-                                f"{current_share}%"
-                                if 0 <= current_share <= 100 and current_share % 5 == 0
-                                else "Custom…"
+                            capacity_key = f"receiving_capacity_{node_id}"
+                            capacity_widget_key = f"receiving_capacity_widget_{node_id}"
+                            capacity_value = max(0, min(
+                                int(st.session_state.get(capacity_key, 0)), int(scenario_people_limit)
+                            ))
+                            st.session_state[capacity_widget_key] = capacity_value
+                            st.number_input(
+                                f"Pin {pin_index} · maximum evacuees",
+                                min_value=0, max_value=int(scenario_people_limit), step=50,
+                                key=capacity_widget_key,
                             )
-                            st.session_state.setdefault(mode_key, default_mode)
-                            share_col = share_cols[pin_index - 1]
-                            share_col.selectbox(
-                                f"Pin {pin_index} share (%)",
-                                options=[f"{percent}%" for percent in range(0, 101, 5)] + ["Custom…"],
-                                key=mode_key,
-                                on_change=apply_origin_pin_share_preset,
-                                args=(mode_key, share_key),
-                                help="Choose a 5% preset or select Custom… to enter any whole-number percentage.",
-                            )
-                            if st.session_state.get(mode_key) == "Custom…":
+                        for zone_id in selected_origin_ids:
+                            st.markdown(f"**{origin_labels.get(zone_id, zone_id)}** · {origin_people_caps.get(zone_id, 0):,} people")
+                            share_cols = st.columns(max(len(scenario_destination_ids), 1))
+                            for pin_index, node_id in enumerate(scenario_destination_ids, start=1):
+                                share_key = f"origin_pin_share_{zone_id}_{node_id}"
+                                mode_key = f"{share_key}_mode"
+                                current_share = int(st.session_state.get(share_key, 0))
+                                default_mode = f"{current_share}%" if 0 <= current_share <= 100 and current_share % 5 == 0 else "Custom…"
+                                st.session_state.setdefault(mode_key, default_mode)
+                                share_col = share_cols[pin_index - 1]
+                                share_col.selectbox(
+                                    f"Pin {pin_index} share (%)",
+                                    options=[f"{percent}%" for percent in range(0, 101, 5)] + ["Custom…"],
+                                    key=mode_key,
+                                    help="Choose a 5% preset or Custom… to enter any whole-number percentage.",
+                                )
                                 share_widget_key = f"{share_key}_widget"
                                 st.session_state[share_widget_key] = int(st.session_state.get(share_key, 0))
                                 share_col.number_input(
-                                    f"Specific share for Pin {pin_index} (%)",
+                                    f"Custom share for Pin {pin_index} (%)",
                                     min_value=0, max_value=100, step=1, key=share_widget_key,
-                                    on_change=persist_scenario_widget_value,
-                                    args=(share_widget_key, share_key),
+                                    help="Used only when the dropdown is set to Custom…",
                                 )
-                        share_total = sum(int(st.session_state.get(f"origin_pin_share_{zone_id}_{node_id}", 0)) for node_id in scenario_destination_ids)
-                        st.caption(f"Assigned share: {share_total}% · unassigned share: {max(0, 100-share_total)}%")
+                        step_cols = st.columns(4)
+                        step_cols[0].form_submit_button(
+                            "← Back to people and origins", on_click=commit_allocation_step, args=(2,),
+                        )
+                        step_cols[2].form_submit_button(
+                            "Apply allocation", on_click=commit_allocation_step, args=(3,),
+                        )
+                        step_cols[3].form_submit_button(
+                            "Next: review and run →", type="primary", on_click=commit_allocation_step, args=(4,),
+                        )
                     planned_demand_by_pin = {
                         node_id: sum(
                             int(origin_people_caps.get(zone_id, 0))
@@ -2054,97 +2602,101 @@ with map_col:
                         capacity = int(st.session_state.get(f"receiving_capacity_{node_id}", 0))
                         planned = planned_demand_by_pin[node_id]
                         if planned > capacity:
-                            st.error(f"Pin {pin_index} is over its configured limit by about {planned-capacity:,} people ({planned:,} planned, {capacity:,} capacity).")
+                            st.error(f"Pin {pin_index} is over its configured limit by about {planned-capacity:,} people ({planned:,} planned, {capacity:,} capacity). Press Apply allocation to refresh this check.")
                     capacity_total = sum(int(st.session_state.get(f"receiving_capacity_{node_id}", 0)) for node_id in scenario_destination_ids)
                     demand_total = sum(int(origin_people_caps.get(zone_id, 0)) for zone_id in active_scenario_origins)
                     if capacity_total < demand_total:
                         st.warning(f"Pin limits total {capacity_total:,}, below the {demand_total:,} people in this run. Some people may remain unassigned.")
                     else:
                         st.info(f"Combined pin limits: {capacity_total:,} for {demand_total:,} people in this run.")
-                    step_cols = st.columns(2)
-                    if step_cols[0].button("← Back to people and origins", key="wizard_back_allocation"):
-                        st.session_state["scenario_wizard_step"] = 2
-                        st.rerun()
-                    shares_valid = bool(active_scenario_origins and scenario_destination_ids and any(active_share_totals) and not any(total > 100 for total in active_share_totals))
-                    if step_cols[1].button("Next: review and run →", key="wizard_next_allocation", type="primary", disabled=not shares_valid):
-                        st.session_state["scenario_wizard_step"] = 4
-                        st.rerun()
                 else:
-                    st.caption("Review these movement assumptions. They are planning inputs and do not model real-time congestion, road capacity, tsunami arrival, or confirmed safe locations.")
+                    st.caption("Review movement and road-capacity assumptions. Road queues are estimated from user-set pedestrian widths and flow rates; they are not field-measured capacities or verified evacuation times.")
                     route_widget_values = (
                         ("route_strategy_widget", "route_strategy"),
                         ("speed_scale_widget", "speed_scale"),
                         ("departure_delay_widget", "departure_delay"),
                         ("planning_window_widget", "planning_window"),
                         ("spread_groups_across_routes_widget", "spread_groups_across_routes"),
+                        ("route_alternative_count_widget", "route_alternative_count"),
                         ("route_load_penalty_min_widget", "route_load_penalty_min"),
+                        ("road_capacity_flow_rate_widget", "road_capacity_flow_rate"),
+                        *((f"road_capacity_width_{capacity_class}_widget", f"road_capacity_width_{capacity_class}") for capacity_class in ROAD_CAPACITY_CLASSES),
                         ("evacuation_movement_enabled_v2_widget", "evacuation_movement_enabled_v2"),
                     )
                     for widget_key, value_key in route_widget_values:
                         st.session_state[widget_key] = st.session_state[value_key]
-                    route_cols = st.columns(2)
-                    route_cols[0].selectbox(
-                        "Geographic route objective",
-                        ["Fastest estimated route", "Avoid mapped inundation first"],
-                        key="route_strategy_widget", on_change=persist_scenario_widget_value,
-                        args=("route_strategy_widget", "route_strategy"),
-                    )
-                    route_cols[1].slider(
-                        "Walking speed multiplier", 0.5, 1.5, step=0.05,
-                        key="speed_scale_widget", on_change=persist_scenario_widget_value,
-                        args=("speed_scale_widget", "speed_scale"),
-                    )
-                    route_cols = st.columns(3)
-                    route_cols[0].number_input(
-                        "Departure delay (min)", min_value=0, max_value=120,
-                        key="departure_delay_widget", on_change=persist_scenario_widget_value,
-                        args=("departure_delay_widget", "departure_delay"),
-                    )
-                    route_cols[1].number_input(
-                        "Arrival checkpoint (min)", min_value=1, max_value=240,
-                        key="planning_window_widget", on_change=persist_scenario_widget_value,
-                        args=("planning_window_widget", "planning_window"),
-                    )
-                    route_cols[2].toggle(
-                        "Spread groups across alternate streets",
-                        key="spread_groups_across_routes_widget", on_change=persist_scenario_widget_value,
-                        args=("spread_groups_across_routes_widget", "spread_groups_across_routes"),
-                    )
-                    st.slider(
-                        "Alternate-route load preference", 0.0, 20.0, step=0.5,
-                        key="route_load_penalty_min_widget", disabled=not spread_groups_across_routes,
-                        on_change=persist_scenario_widget_value,
-                        args=("route_load_penalty_min_widget", "route_load_penalty_min"),
-                    )
                     ready_to_run = not simulation_setup_issues
                     if simulation_setup_issues:
                         st.warning("Before starting: " + "; ".join(simulation_setup_issues) + ".")
-                    run_cols = st.columns(3)
-                    if run_cols[0].button(
-                        "← Edit allocation & pin limits",
-                        key="wizard_back_run",
-                        help="Return to Step 3 to set each receiving pin's maximum evacuees and origin shares.",
-                    ):
-                        st.session_state["scenario_wizard_step"] = 3
-                        st.rerun()
-                    if run_cols[1].button("▶ Start simulation", key="start_scenario_simulation", type="primary", disabled=not ready_to_run):
-                        st.session_state["simulation_run_signature"] = scenario_signature
-                        st.session_state["simulation_started"] = True
-                        st.session_state["evacuation_movement_enabled_v2"] = True
-                        st.session_state["evacuation_movement_enabled_v2_widget"] = True
-                        st.rerun()
-                    if st.session_state.get("simulation_started", False):
-                        run_cols[2].success("Simulation ready · use the map timeline")
-                    st.toggle(
-                        "Animate assigned evacuation groups",
-                        key="evacuation_movement_enabled_v2_widget",
-                        disabled=not bool(group_route_assignments),
-                        on_change=persist_scenario_widget_value,
-                        args=("evacuation_movement_enabled_v2_widget", "evacuation_movement_enabled_v2"),
-                    )
-                    st.caption("After starting, use the playback timeline displayed with the map to inspect group movement. The tsunami depth layer is static.")
-                if st.session_state.get("map_controls_open", False) is False and step == 2 and pick_destination_on_map:
-                    st.caption("Select a node on the map; the dock will close automatically and retain this step.")
+                    with st.form("run_settings_form"):
+                        route_cols = st.columns(2)
+                        route_cols[0].selectbox(
+                            "Geographic route objective",
+                            ["Fastest estimated route", "Avoid mapped inundation first"],
+                            key="route_strategy_widget",
+                        )
+                        route_cols[1].slider(
+                            "Walking speed multiplier", 0.5, 1.5, step=0.05,
+                            key="speed_scale_widget",
+                            help="Scales the 1.15 m/s base pedestrian speed. It changes walking time only; it does not model vehicles or remove road queues.",
+                        )
+                        st.caption("At 1.50×, the assumed pedestrian speed is 1.73 m/s (about 6.2 km/h). This is still a pedestrian-only estimate; vehicle trips and panic behavior are not modeled.")
+                        route_cols = st.columns(3)
+                        route_cols[0].number_input("Departure delay (min)", min_value=0, max_value=120, key="departure_delay_widget")
+                        route_cols[1].number_input("Arrival checkpoint (min)", min_value=1, max_value=240, key="planning_window_widget")
+                        route_cols[2].toggle("Spread groups across alternate streets", key="spread_groups_across_routes_widget")
+                        route_cols = st.columns(2)
+                        route_cols[0].number_input(
+                            "Candidate routes to compare per origin and pin",
+                            min_value=1, max_value=12, step=1,
+                            key="route_alternative_count_widget",
+                            disabled=not spread_groups_across_routes,
+                            help="The router searches this many shortest distinct graph paths. Larger values can take longer and do not guarantee every mapped street is included.",
+                        )
+                        route_cols[1].markdown("Each candidate is ranked using assumed walking time and modeled crowd loading. A road is eligible only if the pedestrian graph connects it to the origin and pin.")
+                        st.slider(
+                            "Alternate-route load preference", 0.0, 20.0, step=0.5,
+                            key="route_load_penalty_min_widget", disabled=not spread_groups_across_routes,
+                        )
+                        with st.expander("Road capacity assumptions", expanded=False):
+                            st.caption("The model estimates queues using effective pedestrian width × flow rate. These widths are assumptions by OSM road class, not measured sidewalk or carriageway widths.")
+                            capacity_cols = st.columns(2)
+                            for column_index, (capacity_class, details) in enumerate(ROAD_CAPACITY_CLASSES.items()):
+                                widget_key = f"road_capacity_width_{capacity_class}_widget"
+                                capacity_cols[column_index % 2].number_input(
+                                    f"{details['label']} · assumed usable width (m)",
+                                    min_value=0.2, max_value=12.0, step=0.1, key=widget_key,
+                                    help="Effective width reserved for walking in this scenario. Confirm locally before interpreting capacity.",
+                                )
+                            st.number_input(
+                                "Pedestrian flow benchmark (people/minute/metre)",
+                                min_value=5.0, max_value=82.0, step=1.0,
+                                key="road_capacity_flow_rate_widget",
+                                help="Literature benchmark, not a Daet field measurement.",
+                            )
+                            st.caption("Assigned groups queue at shared segments. The simplified model does not account for crossings, opposing flows, vehicle conflicts, or dynamically closing roads.")
+                            st.markdown("Flow-rate reference: [VicRoads path-design supplement](https://www.vicroads.vic.gov.au/-/media/files/technical-documents-new/supplements-to-the-austroads-guide-to-road-design/supplement-to-agrd-part-6a---paths-for-walking-and-cycling-version-3.ashx). Local widths and flow still need review.")
+                        st.toggle(
+                            "Animate assigned evacuation groups",
+                            key="evacuation_movement_enabled_v2_widget",
+                            disabled=not bool(group_route_assignments),
+                        )
+                        submit_cols = st.columns(4)
+                        submit_cols[0].form_submit_button(
+                            "← Edit allocation & pin limits", on_click=commit_run_settings, args=(3, False),
+                        )
+                        submit_cols[1].form_submit_button(
+                            "Apply settings", on_click=commit_run_settings, args=(4, False),
+                        )
+                        submit_cols[2].form_submit_button(
+                            "▶ Start simulation", type="primary", disabled=not ready_to_run,
+                            on_click=commit_run_settings, args=(4, True),
+                        )
+                        if st.session_state.get("simulation_started", False):
+                            submit_cols[3].success("Simulation ready · use the map timeline")
+                    st.caption("Movement animation uses the selected walking speed without showing modeled queues as stops. Results include assumed queue delays; the static tsunami layer has no arrival timeline.")
+                if pick_destination_on_map:
+                    st.caption("Select a teal road node on the map. The controls stay open, and your selection will appear here.")
 with st.sidebar:
     st.markdown("### Explore details")
     explore_section = st.selectbox(
@@ -2156,15 +2708,12 @@ with st.sidebar:
         st.markdown("### Start a scenario")
         st.caption("Follow these steps in order. The map remains the main workspace; use the right-side Results panel for the outcome.")
         st.markdown(
-            "**1 · Map pins** — choose *Receiving pin* or *Origin area*, press the matching Add button, then click a teal road node on the map. Reopen Map controls and press *Confirm*; name a new origin before confirming. A named building/place can also be selected from search and staged as a receiving pin. Building routes use the nearest graph node; the snap gap is shown and is not a verified entrance.\n\n"
+            "**1 · Map pins** — choose *Receiving pin* or *Origin area*, then search for a named building or road, or press the matching Add button and click a teal road node. The controls stay open so you can review the selection and press *Confirm*; name a new origin before confirming. Search matches snap to a nearby graph node, which does not verify a building entrance or walkable access.\n\n"
             "**2 · People and origins** — choose the areas and set the assumed people for this run.\n\n"
             "**3 · Allocation and limits** — enter a maximum headcount for every pin and choose how each origin's people are divided among them.\n\n"
             "**4 · Run simulation** — review movement assumptions, press *Start simulation*, then use the map timeline. Read arrival estimates, people left unassigned, and capacity shortfalls in *Results*."
         )
-        st.warning(
-            f"Population data currently cover Gubat only ({gubat_population_total:,} aggregate people). "
-            "Selecting Daet or Daet–Basud changes the map extent; it does not load population totals for those areas."
-        )
+        st.warning("Population dropdown values come from the 2024 CBMS household-member totals for all 25 Daet barangays and whole Daet. They set a scenario count only; origin locations and per-area shares still need review.")
         st.caption("Candidate pins are scenario locations, not confirmed shelters or verified safe areas. The geographic road graph is still under review.")
         st.markdown("**Map key**")
         st.write("🟠 Named origin-area anchor · 🔵 candidate road access node · colored line: assigned route to a receiving pin")
@@ -2174,7 +2723,7 @@ with st.sidebar:
         st.markdown("### People included in this scenario")
         st.warning(
             f"Scenario assumption: selected origin amounts total {scenario_people_total:,} people under the user-set run cap of {int(scenario_people_limit):,}. "
-            f"The only current source aggregate is {gubat_population_total:,} for Gubat; any wider-area counts or finer-area splits are user assumptions until approved totals are supplied. No household locations are generated."
+            f"Population presets use 2024 CBMS household-member totals; the selected count is distributed across the currently selected origin areas, not spatially assigned within the barangay. No household locations are generated."
         )
         st.metric("Groups generated", f"{len(synthetic_groups):,}")
         st.metric("People in this run", f"{int(synthetic_groups['group_size'].sum()):,}")
@@ -2277,7 +2826,7 @@ with st.sidebar:
         st.markdown("### Daet–Basud road review")
         st.caption("OSM road/path coverage for GIS screening. This is separate from the R1–R12 route demo.")
         st.info("The map now distinguishes major roads from local streets by OpenStreetMap road type (for example, primary, secondary, tertiary, and residential). This is different from ownership or jurisdiction: national, provincial, and municipal classifications require an authoritative road inventory.")
-        st.warning("Road carrying capacity is not calculated for the mapped routes. Pin limits are receiving headcounts. A people-per-minute road model needs reviewed usable pedestrian width, bottlenecks, crossings, and locally agreed flow assumptions.")
+        st.warning("Mapped-route capacity and queues now use editable effective-width and pedestrian-flow assumptions by OSM road class. These are scenario estimates, not measured Daet road capacities; verify clear widths, pinch points, crossings, and flow assumptions locally. Pin limits remain total receiving headcounts.")
         st.warning("The image does not confirm pedestrian access, crossings, road condition, safety, or a receiving site in Basud.")
         st.info(
             "Bridge coverage check: the full regional OSM source contains Daet Bridge 1 (F. Pimentel Avenue; "
@@ -2463,6 +3012,25 @@ with results_col:
             f"{unassigned_group_count:,} groups",
         )
         st.caption("Estimates use the selected routes, synthetic departures, and assumed walking speed. They are not confirmed safe evacuations or compared with tsunami arrival time.")
+        if route_comparison_rows:
+            with st.expander("Compare available road routes", expanded=False):
+                st.caption(
+                    "Each row forces the assigned groups for one origin–pin pair onto that candidate path, then replays the run while other groups keep their current paths. This compares modeled arrival and queue estimates under the same assumptions; it does not change the active simulation."
+                )
+                comparison_columns = [
+                    "Origin area", "Pin", "Candidate route", "Roads on candidate", "Length (km)",
+                    "Free-flow time (min)", "Projected last arrival (min)", "Difference vs current plan (min)",
+                    "Maximum modeled queue (min)", "Difference vs fastest (min)",
+                    "Currently used", "Currently assigned people", "Currently assigned groups",
+                ]
+                route_comparison_table = pd.DataFrame(route_comparison_rows)
+                st.dataframe(
+                    route_comparison_table[comparison_columns],
+                    use_container_width=True, hide_index=True,
+                )
+                st.caption(
+                    f"The route search considers up to {route_alternative_count} shortest distinct graph paths per connected origin–pin pair when alternate streets are enabled. Only roads tagged as walk-accessible and connected in the filtered OpenStreetMap pedestrian graph are eligible. Private/restricted, construction, motorway, or disconnected links can be excluded."
+                )
         if group_route_assignments:
             arrival_events = pd.DataFrame([
                 {
@@ -2573,7 +3141,8 @@ with results_col:
                     })),
                     "Configured origin share (%)": int(origin_pin_shares.get(item["zone_id"], {}).get(item["destination_node_id"], 0)),
                     "Actual origin share (%)": round(item["people"] / max(int(zone_summary.loc[zone_summary["zone_id"].astype(str) == item["zone_id"], "people"].iloc[0]), 1) * 100, 1),
-                    "Estimated walk time (min)": round(item["time_min"], 1),
+                    "Estimated walk + queue time (min)": round(item["time_min"], 1),
+                    "Maximum estimated queue (min)": round(item["queue_min"], 1),
                     "Path length (km)": round(item["length_m"] / 1000, 2),
                     "Estimated mapped exposure (m)": round(item["mapped_exposure_m"], 1),
                     "OSM road names": "; ".join(item["named_roads"]) or "No names recorded",
@@ -2581,12 +3150,13 @@ with results_col:
                 st.dataframe(route_table, use_container_width=True, hide_index=True)
                 st.markdown("**Road use in this run**")
                 st.caption(
-                    "Groups are spread over up to three mapped alternatives when enabled. This table shows the peak total scenario people assigned through one mapped segment of each OSM way. "
-                    "It is a route-load screen for finding heavily shared links, not a simultaneous count, people-per-minute flow, queue, or verified carrying capacity."
+                    "Routes can favor paths with less modeled queueing when alternate streets are enabled. Capacity uses the assumed effective width and pedestrian flow rate from Step 4; replace these assumptions with measured local widths and bottlenecks before operational use."
                 )
                 if road_usage_rows:
                     road_usage_table = pd.DataFrame(road_usage_rows).head(20)
                     road_usage_table["Mapped length (km)"] = road_usage_table["Mapped length (km)"].round(2)
+                    road_usage_table["Assumed capacity (people/min)"] = road_usage_table["Assumed capacity (people/min)"].round(1)
+                    road_usage_table["Maximum modeled queue (min)"] = road_usage_table["Maximum modeled queue (min)"].round(1)
                     st.dataframe(road_usage_table, use_container_width=True, hide_index=True)
                 hazard_rows = [
                     {"Origin area": item["origin"], "Candidate pin": destination_node_ids.index(item["destination_node_id"]) + 1,
@@ -2613,6 +3183,5 @@ with results_col:
             if selected_destination_node_id and selected_destination_node_id not in destination_node_ids:
                 st.caption("A road node is staged on the map but has not been added to the receiving-points list yet.")
             st.caption(
-                "Pin limits are total receiving headcounts, not road carrying capacity. This app does not yet calculate road people-per-minute capacity or queueing; "
-                "that needs reviewed road widths, bottlenecks, crossings, and flow assumptions. The static hazard overlay also has no water-arrival times, so these are not confirmed safe evacuations."
+                "Pin limits are total receiving headcounts. Road people-per-minute capacity and queueing are estimated from editable effective-width and pedestrian-flow assumptions, not field-measured conditions. The static hazard overlay has no water-arrival times, so these are not confirmed safe evacuations."
             )
